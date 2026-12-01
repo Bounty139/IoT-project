@@ -1,3 +1,6 @@
+"""Cyber Defender's game rules, menus, saved data, and main event loop."""
+
+# Python libraries and project modules used by the game.
 import pygame
 import sys
 import random
@@ -11,8 +14,10 @@ from cyber_sounds import CyberSounds
 pygame.mixer.pre_init(22050, -16, 1, 512)
 pygame.init()
  
+# The game draws onto this fixed-size canvas before scaling it to the window.
 WIDTH, HEIGHT = 1100, 700
-screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
+display_surface = pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
+screen = pygame.Surface((WIDTH, HEIGHT))
 pygame.display.set_caption("Cyber Defender")
 clock = pygame.time.Clock()
  
@@ -34,6 +39,8 @@ SUBTITLE = pygame.font.SysFont("consolas", 28, bold=True)
  
 # Game / menu state
 screen_name = "menu"
+progression_return_screen = "menu"
+settings_return_screen = "menu"
 difficulty = "Normal"
 leaderboard_difficulty = "Normal"
  
@@ -42,12 +49,17 @@ notice_timer = 0
  
 hitboxes = []
 SOUND_ENABLED = True
-arcade_audio = CyberSounds(enabled=SOUND_ENABLED)
+SOUND_VOLUME = 0.7
+DATABASE_STATIC_ENABLED = True
+arcade_audio = CyberSounds(enabled=SOUND_ENABLED, volume=SOUND_VOLUME)
 hovered_button = None
 fullscreen = False
+volume_slider_dragging = False
+volume_slider_bounds = None
  
 DIFFICULTIES = ["Easy", "Normal", "Hard", "Extreme"]
 
+# These values control starting funding and how quickly threats spread.
 DIFFICULTY_SETTINGS = {
     "Easy": {"funding": 200, "device_growth": 5, "infection_chance": 15, "infrastructure_growth": 7},
     "Normal": {"funding": 150, "device_growth": 7, "infection_chance": 20, "infrastructure_growth": 10},
@@ -55,76 +67,92 @@ DIFFICULTY_SETTINGS = {
     "Extreme": {"funding": 50, "device_growth": 15, "infection_chance": 45, "infrastructure_growth": 25}
 }
 
+# Example messages used for the between-wave email event.
 EMAILS = [
     {
         "fake": True,
-        "sender": "Parcel Tracking",
+        "sender": "Mia Carter",
+        "department": "Parcel Delivery",
         "subject": "Delivery status update",
         "body": "Your recent delivery requires a status review. Check the tracking details to confirm the delivery information."
     },
     {
         "fake": True,
-        "sender": "Game Account Support",
+        "sender": "Jordan Lee",
+        "department": "Game Account Support",
         "subject": "Account activity notification",
         "body": "We noticed an account setting has recently changed. Please review your account activity."
     },
     {
         "fake": True,
-        "sender": "Finance Department",
+        "sender": "Ben Dover",
+        "department": "Testing Department",
         "subject": "Updated payment record",
         "body": "A payment record has been updated. Please review the information for your department."
     },
     {
         "fake": True,
-        "sender": "Staff Services",
+        "sender": "Priya Shah",
+        "department": "Staff Services",
         "subject": "Staff information update",
         "body": "A staff information review is taking place. Please check the latest details."
     },
     {
         "fake": True,
-        "sender": "Software Updates",
+        "sender": "Anthony Orajiaka",
+        "department": "Software Updates",
+        "sender_email": "Anthony.Orajiaka@gloscol.ac.uk",
         "subject": "New security update",
         "body": "A new update is available. Please check the details before proceeding."
     },
     {
         "fake": True,
-        "sender": "IT Service Desk",
+        "sender": "Morgan Reed",
+        "department": "IT Service Desk",
         "subject": "Storage limit notification",
         "body": "Your department storage allocation is nearly full. A review is required before the next maintenance cycle."
     },
     {
         "fake": False,
-        "sender": "Library Services",
+        "sender": "Jamie Patel",
+        "department": "Library Services",
         "subject": "Your book return reminder",
         "body": "A book borrowed under your account is due soon. You can check the return date in your usual library account."
     },
     {
         "fake": False,
-        "sender": "IT Support",
+        "sender": "Casey Nguyen",
+        "department": "IT Support",
         "subject": "Planned network maintenance",
         "body": "Network maintenance is scheduled for this evening. Some services may briefly become unavailable."
     },
     {
         "fake": False,
-        "sender": "Gaming Club",
+        "sender": "Riley Brooks",
+        "department": "Gaming Club",
         "subject": "Friday's session",
         "body": "Friday's gaming session will start at 3:30 PM in the usual room. Bring your controller if you have one."
     },
     {
         "fake": False,
-        "sender": "Sports Centre",
+        "sender": "Sam Taylor",
+        "department": "Sports Centre",
         "subject": "Booking confirmation",
         "body": "Your sports centre booking has been confirmed. The details are available in your booking information."
     }
 ]
+# Probabilities for random events that can happen between waves.
 EMAIL_EVENT_CHANCE = 0.3
 TROJAN_EVENT_CHANCE = 0.2
+# A quick repeated click on NEXT WAVE can trigger a bonus Trojan attack.
 NEXT_WAVE_TROJAN_PRESSES = 10
 NEXT_WAVE_PRESS_WINDOW_MS = 2000
 next_wave_press_count = 0
 next_wave_press_started = 0
 
+# Files and data used for scores and long-term upgrades.
 LEADERBOARD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leaderboard.json")
+# State for the current run and the selected menu options.
 game = None
 selected_device = "PC"
 game_over = False
@@ -139,6 +167,70 @@ SCORES = {
     "Hard": [],
     "Extreme": []
 }
+
+PROGRESSION_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "progression.json"
+)
+# Definitions for upgrades that carry over to future runs.
+PERSISTENT_UPGRADES = {
+    "extra_recoveries": {
+        "name": "RECOVERY CACHE",
+        "description": "+1 recovery at the start of each run",
+        "cost": 50,
+        "max_level": 3
+    },
+    "starting_funding": {
+        "name": "FUNDING RESERVE",
+        "description": "+£25 starting funding per level",
+        "cost": 40,
+        "max_level": 5
+    },
+    "starting_protection": {
+        "name": "NETWORK BASELINE",
+        "description": "+5 protection on every device per level",
+        "cost": 60,
+        "max_level": 5
+    }
+}
+PROGRESSION = {
+    "credits": 0,
+    "extra_recoveries": 0,
+    "starting_funding": 0,
+    "starting_protection": 0
+}
+
+
+def load_progression():
+    """Load saved credits and persistent upgrade levels from disk."""
+    if not os.path.exists(PROGRESSION_FILE):
+        return
+    try:
+        with open(PROGRESSION_FILE, "r", encoding="utf-8") as file:
+            saved = json.load(file)
+        if not isinstance(saved, dict):
+            show_notice("Saved progression has an invalid format")
+            return
+        if isinstance(saved.get("credits"), int):
+            PROGRESSION["credits"] = max(0, saved["credits"])
+        for upgrade_id, upgrade in PERSISTENT_UPGRADES.items():
+            level = saved.get(upgrade_id, 0)
+            if isinstance(level, int):
+                PROGRESSION[upgrade_id] = max(
+                    0,
+                    min(upgrade["max_level"], level)
+                )
+    except (OSError, json.JSONDecodeError):
+        show_notice("Could not read saved progression")
+
+
+def save_progression():
+    """Write the player's persistent upgrade progress to disk."""
+    try:
+        with open(PROGRESSION_FILE, "w", encoding="utf-8") as file:
+            json.dump(PROGRESSION, file, indent=2)
+    except OSError as error:
+        show_notice(f"Could not save progression: {error}")
  
 # Static circuit decoration
 CIRCUITS = [
@@ -150,20 +242,27 @@ CIRCUITS = [
 
 
 def create_game(selected_difficulty):
+    """Create fresh run state, including bonuses from persistent upgrades."""
     settings = DIFFICULTY_SETTINGS[selected_difficulty]
+    starting_funding = settings["funding"] + (
+        PROGRESSION["starting_funding"] * 25
+    )
+    baseline_protection = PROGRESSION["starting_protection"] * 5
     return {
         "difficulty": selected_difficulty,
-        "funding": settings["funding"],
+        "funding": starting_funding,
         "wave": 1,
-        "recoveries": 4,
+        "recoveries": 4 + PROGRESSION["extra_recoveries"],
         "game_over": False,
+        "run_reward_claimed": False,
+        "run_credits_earned": 0,
         "tutorial_protection_bought": False,
         "tutorial_complete": False,
         "devices": {
-            "PC": {"infection": 5, "protection": 0, "antivirus": False, "password": False},
-            "Laptop": {"infection": 0, "protection": 0, "antivirus": False, "password": False},
-            "Phone": {"infection": 0, "protection": 0, "antivirus": False, "password": False},
-            "Printer": {"infection": 0, "protection": 0, "antivirus": False, "password": False}
+            "PC": {"infection": 5, "protection": baseline_protection, "antivirus": False, "password": False},
+            "Laptop": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False},
+            "Phone": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False},
+            "Printer": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False}
         },
         "infrastructure": {
             "Router": {"infection": 0, "protection": 0},
@@ -180,10 +279,12 @@ def create_game(selected_difficulty):
 
 
 def change_infection(target, amount):
+    """Adjust an item's infection while keeping it between 0 and 100."""
     target["infection"] = max(0, min(100, target["infection"] + amount))
 
 
 def load_scores():
+    """Load and validate saved leaderboard entries for each difficulty."""
     if os.path.exists(LEADERBOARD_FILE):
         try:
             with open(LEADERBOARD_FILE, "r", encoding="utf-8") as file:
@@ -211,6 +312,7 @@ def load_scores():
 
 
 def add_score(name, selected_difficulty, waves):
+    """Add a score, keep the top ten for its difficulty, and save it."""
     if selected_difficulty not in SCORES:
         return
 
@@ -228,14 +330,17 @@ def add_score(name, selected_difficulty, waves):
 
 
 def get_scores(selected_difficulty):
+    """Return scores for one difficulty, or an empty list if unknown."""
     return SCORES.get(selected_difficulty, [])
 
 
 def get_all_scores():
+    """Return the leaderboard entries grouped by difficulty."""
     return SCORES
 
 
 def malware_attack():
+    """Advance infection across devices and network assets using their defenses."""
     settings = DIFFICULTY_SETTINGS[game["difficulty"]]
     assets = list(game["devices"].items())
     assets.extend(game["infrastructure"].items())
@@ -290,8 +395,13 @@ def malware_attack():
     infection_after = {
         name: item["infection"] for name, item in assets
     }
-    if infection_after["Database"] > infection_before["Database"]:
+    if (
+        infection_before["Database"] == 0
+        and infection_after["Database"] > 0
+    ):
         play_sound("database_alarm")
+    elif infection_after["Database"] > infection_before["Database"]:
+        play_sound("infection_tick")
     elif any(
         infection_before[name] < 75 <= infection_after[name]
         for name in infection_before
@@ -310,6 +420,7 @@ def malware_attack():
 
 
 def trigger_trojan():
+    """Target an unprotected device with a sudden infection increase."""
     if game is None:
         return
 
@@ -342,6 +453,7 @@ def trigger_trojan():
 
 
 def funding_income():
+    """Calculate and award end-of-wave funding based on protection."""
     average_protection = sum(
         device["protection"] for device in game["devices"].values()
     ) / len(game["devices"])
@@ -352,22 +464,44 @@ def funding_income():
     return income
 
 
-def protect_selected_device():
+def protect_device(device_name):
+    """Spend funding to add up to ten protection to one device."""
     if game is None:
         return
-    device = game["devices"][selected_device]
-    if game["funding"] < 10:
-        show_notice("Not enough funding")
-    elif device["protection"] >= 100:
-        show_notice(f"{selected_device} is fully protected")
+    device = game["devices"].get(device_name)
+    if device is None:
+        return
+    if device["protection"] >= 100:
+        show_notice(f"{device_name} is fully protected")
+    elif game["funding"] < 10:
+        show_notice("Need £10 to protect this device")
     else:
         game["funding"] -= 10
         device["protection"] = min(100, device["protection"] + 10)
         play_sound("upgrade")
-        show_notice(f"{selected_device} protection increased")
+        show_notice(f"{device_name} protection increased")
+
+
+def protect_infrastructure(asset_name):
+    """Spend funding to add protection to a router, switch, or network."""
+    if game is None:
+        return
+    asset = game["infrastructure"].get(asset_name)
+    if asset is None:
+        return
+    if asset["protection"] >= 100:
+        show_notice(f"{asset_name} is fully protected")
+    elif game["funding"] < 10:
+        show_notice("Need £10 to protect this asset")
+    else:
+        game["funding"] -= 10
+        asset["protection"] = min(100, asset["protection"] + 10)
+        play_sound("upgrade")
+        show_notice(f"{asset_name} protection increased")
 
 
 def buy_antivirus():
+    """Buy antivirus for the currently selected device if affordable."""
     device = game["devices"][selected_device]
     if game["funding"] < 20:
         show_notice("Not enough funding")
@@ -381,6 +515,7 @@ def buy_antivirus():
 
 
 def improve_password():
+    """Improve password security for the currently selected device."""
     device = game["devices"][selected_device]
     if game["funding"] < 15:
         show_notice("Not enough funding")
@@ -394,6 +529,7 @@ def improve_password():
 
 
 def upgrade_database():
+    """Spend funding to raise the network database's level and protection."""
     database = game["database"]
     if database["level"] >= 5:
         show_notice("Database is at maximum level")
@@ -410,6 +546,7 @@ def upgrade_database():
 
 
 def recover_infected_systems():
+    """Use one recovery to reset the first device or network item at 100% risk."""
     available = [
         name for name, item in game["devices"].items()
         if item["infection"] >= 100
@@ -443,6 +580,7 @@ def recover_infected_systems():
  
  
 def play_sound(name):
+    """Play a sound effect unless the volume slider is set to mute."""
     if SOUND_ENABLED:
         arcade_audio.play(name)
  
@@ -452,6 +590,7 @@ def play_sound(name):
 # ---------------------------------
  
 def draw_text(text, font, color, x, y, center=False):
+    """Draw text at a canvas position and return its rectangle."""
     image = font.render(str(text), True, color)
     rect = image.get_rect()
  
@@ -465,6 +604,7 @@ def draw_text(text, font, color, x, y, center=False):
  
  
 def draw_circuit_background():
+    """Clear the canvas and draw its decorative circuit-board backdrop."""
     screen.fill(BLACK)
  
     for x, y, length in CIRCUITS:
@@ -485,7 +625,73 @@ def draw_circuit_background():
         )
  
  
+def draw_database_corruption():
+    """Tint and glitch the screen as the database infection increases."""
+    if game is None or game["game_over"]:
+        return
+
+    risk = max(0, min(100, game["database"]["infection"]))
+    if risk <= 0:
+        return
+
+    width = screen.get_width()
+    height = screen.get_height()
+    intensity = risk / 100
+
+    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay.fill((115, 0, 55, int(10 + 70 * intensity)))
+
+    edge_width = int(8 + 52 * intensity)
+    pygame.draw.rect(
+        overlay, (255, 25, 100, int(18 + 85 * intensity)),
+        (0, 0, edge_width, height)
+    )
+    pygame.draw.rect(
+        overlay, (255, 25, 100, int(18 + 85 * intensity)),
+        (width - edge_width, 0, edge_width, height)
+    )
+
+    scanline_spacing = 7 if risk >= 75 else 9 if risk >= 50 else 12
+    scanline_alpha = int(12 + 38 * intensity)
+    for y in range(0, height, scanline_spacing):
+        pygame.draw.line(
+            overlay, (255, 70, 140, scanline_alpha),
+            (0, y), (width, y), 1
+        )
+
+    screen.blit(overlay, (0, 0))
+
+    if risk >= 10:
+        pulse = pygame.time.get_ticks() // (220 if risk < 50 else 140)
+        corruption_random = random.Random(pulse + risk)
+        band_count = 1 if risk < 40 else 2 if risk < 70 else 3 if risk < 90 else 5
+        for _ in range(band_count):
+            band_y = corruption_random.randint(80, max(81, height - 100))
+            band_height = corruption_random.randint(2, int(4 + 10 * intensity))
+            band_width = corruption_random.randint(24, int(80 + 180 * intensity))
+            band_x = corruption_random.randint(0, max(1, width - band_width))
+            offset = (
+                corruption_random.randint(-20, 20)
+                if risk >= 50
+                else corruption_random.randint(-8, 8)
+            )
+            band = screen.subsurface(
+                pygame.Rect(band_x, band_y, band_width, band_height)
+            ).copy()
+            screen.blit(band, (band_x + offset, band_y))
+
+        if risk >= 25:
+            for _ in range(int(4 + 34 * intensity)):
+                x = corruption_random.randint(0, width - 1)
+                y = corruption_random.randint(0, height - 1)
+                pygame.draw.rect(
+                    screen, (255, 80, 150),
+                    (x, y, corruption_random.randint(1, 4), 1)
+                )
+
+
 def draw_panel(rect, border=WHITE, fill=PANEL, width=2):
+    """Draw a rounded panel behind a group of related controls."""
     pygame.draw.rect(
         screen, fill, rect, border_radius=8
     )
@@ -493,12 +699,72 @@ def draw_panel(rect, border=WHITE, fill=PANEL, width=2):
     pygame.draw.rect(
         screen, border, rect, width, border_radius=8
     )
+
+
+def draw_interactive_card(rect, action, label, accent):
+    """Draw a hoverable card and register its mouse hitbox."""
+    card = pygame.Rect(rect)
+    hovered = card.collidepoint(window_to_canvas(pygame.mouse.get_pos()))
+    fill = (20, 34, 40) if hovered else (12, 22, 27)
+    border = accent if hovered else (45, 70, 76)
+    pygame.draw.rect(screen, fill, card, border_radius=10)
+    pygame.draw.rect(screen, border, card, 2, border_radius=10)
+    pygame.draw.rect(
+        screen, accent,
+        (card.x + 1, card.y + 10, 4, card.height - 20),
+        border_radius=2
+    )
+    hitboxes.append((card, action, label))
+
+
+def draw_upgrade_meter(label, value, rect, color):
+    """Show a percentage label and a bar scaled from 0 to 100."""
+    x, y, width = rect
+    draw_text(f"{label} {value}%", SMALL, WHITE, x, y)
+    track = pygame.Rect(x, y + 23, width, 8)
+    pygame.draw.rect(screen, (32, 45, 50), track, border_radius=4)
+    fill_width = int(track.width * max(0, min(value, 100)) / 100)
+    if fill_width:
+        pygame.draw.rect(
+            screen, color,
+            (track.x, track.y, fill_width, track.height),
+            border_radius=4
+        )
+    pygame.draw.rect(screen, (75, 100, 105), track, 1, border_radius=4)
  
  
+def canvas_viewport():
+    """Return the scaled canvas size and offsets used to preserve its aspect ratio."""
+    window_width, window_height = display_surface.get_size()
+    window_width = max(1, window_width)
+    window_height = max(1, window_height)
+    scale = min(window_width / WIDTH, window_height / HEIGHT)
+    scaled_width = max(1, round(WIDTH * scale))
+    scaled_height = max(1, round(HEIGHT * scale))
+    offset_x = (window_width - scaled_width) // 2
+    offset_y = (window_height - scaled_height) // 2
+    return scaled_width, scaled_height, offset_x, offset_y
+
+
+def window_to_canvas(position):
+    """Map a window mouse position to the fixed canvas, rejecting letterbox areas."""
+    scaled_width, scaled_height, offset_x, offset_y = canvas_viewport()
+    x, y = position
+    if x < offset_x or x >= offset_x + scaled_width:
+        return -1, -1
+    if y < offset_y or y >= offset_y + scaled_height:
+        return -1, -1
+    return (
+        (x - offset_x) * WIDTH // scaled_width,
+        (y - offset_y) * HEIGHT // scaled_height
+    )
+
+
 def add_button(label, rect, action, accent=GREEN, font=FONT):
+    """Draw a clickable button and store its action for the event loop."""
     hitboxes.append((pygame.Rect(rect), action, label))
  
-    mouse = pygame.mouse.get_pos()
+    mouse = window_to_canvas(pygame.mouse.get_pos())
     is_hover = pygame.Rect(rect).collidepoint(mouse)
  
     color = accent if is_hover else WHITE
@@ -521,14 +787,18 @@ def add_button(label, rect, action, accent=GREEN, font=FONT):
  
  
 def show_notice(message, seconds=2.0):
+    """Set a short message that the main loop displays temporarily."""
     global notice, notice_timer
  
     notice = message
     notice_timer = seconds
 
 
+# Restore saved data before the menus are displayed.
 load_scores()
+load_progression()
 
+# Host the local leaderboard so other players on the network can submit scores.
 LEADERBOARD_SERVER = None
 LEADERBOARD_SERVER_IP = get_local_ip()
 try:
@@ -538,6 +808,7 @@ except OSError as error:
  
  
 def draw_header(title, subtitle=None):
+    """Draw a centered screen title and optional subtitle."""
     draw_text(
         title, TITLE, PINK,
         screen.get_width() // 2, 48, center=True
@@ -551,15 +822,55 @@ def draw_header(title, subtitle=None):
  
  
 def draw_sound_button():
-    label = "SOUND: ON" if SOUND_ENABLED else "SOUND: OFF"
- 
+    """Draw the shared volume slider and register its draggable track."""
+    panel = pygame.Rect(screen.get_width() - 255, 18, 245, 74)
+    track = pygame.Rect(screen.get_width() - 200, 36, 130, 6)
+    draw_panel(panel, (45, 70, 78), PANEL, 1)
+    draw_text("VOL", SMALL, CYAN, panel.x + 10, panel.y + 12)
+
+    pygame.draw.rect(screen, (32, 45, 50), track, border_radius=4)
+    fill_width = int(track.width * SOUND_VOLUME)
+    if fill_width:
+        pygame.draw.rect(
+            screen, CYAN,
+            (track.x, track.y, fill_width, track.height),
+            border_radius=4
+        )
+    knob_x = track.x + round(track.width * SOUND_VOLUME)
+    pygame.draw.circle(screen, WHITE, (knob_x, track.centery), 9)
+    pygame.draw.circle(screen, CYAN, (knob_x, track.centery), 9, 2)
+    draw_text(
+        f"{round(SOUND_VOLUME * 100)}%",
+        SMALL, WHITE, panel.right - 50, panel.y + 12
+    )
+    hitboxes.append((
+        pygame.Rect(track.x - 15, panel.y, track.width + 30, 40),
+        "volume_slider",
+        "Volume"
+    ))
     add_button(
-        label,
-        (screen.get_width() - 155, 18, 135, 42),
-        "toggle_sound",
-        CYAN,
+        "DATABASE STATIC: " + ("ON" if DATABASE_STATIC_ENABLED else "OFF"),
+        (panel.x + 8, panel.y + 44, panel.width - 16, 25),
+        "database_static_toggle",
+        CYAN if DATABASE_STATIC_ENABLED else GREY,
         SMALL
     )
+
+
+def set_sound_volume_from_x(x, track_left=None, track_width=None):
+    """Convert a slider position to volume and mute or resume audio at zero."""
+    global SOUND_VOLUME, SOUND_ENABLED
+
+    if track_left is None:
+        track_left = screen.get_width() - 200
+    if track_width is None:
+        track_width = 130
+    previous_enabled = SOUND_ENABLED
+    SOUND_VOLUME = max(0.0, min(1.0, (x - track_left) / track_width))
+    SOUND_ENABLED = SOUND_VOLUME > 0
+    arcade_audio.set_volume(SOUND_VOLUME)
+    if SOUND_ENABLED != previous_enabled:
+        arcade_audio.set_muted(not SOUND_ENABLED)
  
  
 # ---------------------------------
@@ -567,11 +878,12 @@ def draw_sound_button():
 # ---------------------------------
  
 def draw_menu():
+    """Show the game's main navigation buttons."""
     draw_header("CYBER DEFENDER", "ARCADE CYBER DEFENCE")
  
     draw_panel(
         (screen.get_width() // 2 - 245,
-         145, 490, 440),
+         145, 490, 465),
         GREEN
     )
  
@@ -598,6 +910,12 @@ def draw_menu():
         (screen.get_width() // 2 - 175, 475, 350, 62),
         "quit", WHITE
     )
+
+    add_button(
+        "SETTINGS",
+        (screen.get_width() // 2 - 175, 543, 350, 54),
+        "settings", CYAN
+    )
  
     draw_text(
         "DEFEND YOUR NETWORK. SURVIVE THE WAVES.",
@@ -612,6 +930,122 @@ def draw_menu():
     )
  
     draw_sound_button()
+
+
+def draw_settings():
+    """Show the game's audio and display settings."""
+    center_x = screen.get_width() // 2
+    draw_header("SETTINGS", "AUDIO AND DISPLAY")
+    draw_panel((center_x - 390, 145, 780, 435), CYAN)
+
+    draw_text("MASTER VOLUME", SMALL, WHITE, center_x - 285, 185)
+    track = pygame.Rect(center_x - 285, 222, 560, 8)
+    pygame.draw.rect(screen, (32, 45, 50), track, border_radius=4)
+    fill_width = int(track.width * SOUND_VOLUME)
+    if fill_width:
+        pygame.draw.rect(
+            screen, CYAN,
+            (track.x, track.y, fill_width, track.height),
+            border_radius=4
+        )
+    knob_x = track.x + round(track.width * SOUND_VOLUME)
+    pygame.draw.circle(screen, WHITE, (knob_x, track.centery), 11)
+    pygame.draw.circle(screen, CYAN, (knob_x, track.centery), 11, 2)
+    draw_text(
+        f"{round(SOUND_VOLUME * 100)}%",
+        SMALL, WHITE, track.right + 18, track.y - 7
+    )
+    hitboxes.append((
+        pygame.Rect(track.x - 15, track.y - 14, track.width + 30, 36),
+        "settings_volume_slider",
+        "Master volume"
+    ))
+
+    add_button(
+        "DATABASE STATIC: " + ("ON" if DATABASE_STATIC_ENABLED else "OFF"),
+        (center_x - 260, 285, 520, 56),
+        "database_static_toggle",
+        CYAN if DATABASE_STATIC_ENABLED else GREY
+    )
+    draw_text(
+        "Static follows database infection and respects the volume setting.",
+        SMALL, GREY, center_x, 350, center=True
+    )
+
+    add_button(
+        "EXIT FULLSCREEN" if fullscreen else "ENTER FULLSCREEN",
+        (center_x - 260, 385, 520, 56),
+        "fullscreen", ORANGE
+    )
+    draw_text(
+        "F11 also toggles fullscreen.",
+        SMALL, GREY, center_x, 455, center=True
+    )
+    add_button(
+        "BACK TO GAME" if settings_return_screen == "game" else "BACK TO HOME",
+        (center_x - 170, 490, 340, 54),
+        "settings_back", WHITE
+    )
+
+
+def draw_pause():
+    """Show pause options while keeping the current game state intact."""
+    draw_header("GAME PAUSED", "Your network is waiting.")
+    draw_panel(
+        (screen.get_width() // 2 - 230, 180, 460, 240),
+        CYAN
+    )
+    add_button(
+        "RESUME",
+        (screen.get_width() // 2 - 170, 220, 340, 58),
+        "resume", GREEN
+    )
+    add_button(
+        "MAIN MENU",
+        (screen.get_width() // 2 - 170, 305, 340, 58),
+        "menu", WHITE
+    )
+    draw_sound_button()
+
+
+def draw_progression():
+    """Show and let players purchase upgrades that persist between runs."""
+    draw_header(
+        "PERSISTENT LAB",
+        f"UPGRADE CREDITS: {PROGRESSION['credits']}  |  EARNED BY SURVIVING WAVES"
+    )
+    panel_height = 360
+    draw_panel(
+        (screen.get_width() // 2 - 410, 145, 820, panel_height),
+        ORANGE
+    )
+    for index, (upgrade_id, upgrade) in enumerate(PERSISTENT_UPGRADES.items()):
+        level = PROGRESSION[upgrade_id]
+        cost = upgrade["cost"] * (level + 1)
+        y = 175 + index * 95
+        draw_text(upgrade["name"], SMALL, CYAN, screen.get_width() // 2 - 375, y)
+        draw_text(
+            upgrade["description"],
+            SMALL, WHITE, screen.get_width() // 2 - 375, y + 28
+        )
+        status = (
+            f"MAX LEVEL {level}"
+            if level >= upgrade["max_level"]
+            else f"LV {level}/{upgrade['max_level']}  |  {cost} C"
+        )
+        add_button(
+            status,
+            (screen.get_width() // 2 + 120, y - 2, 245, 56),
+            "buy_persistent_" + upgrade_id,
+            GREY if level >= upgrade["max_level"] else GREEN,
+            SMALL
+        )
+    add_button(
+        "BACK",
+        (screen.get_width() // 2 - 150, 535, 300, 52),
+        "progression_back", WHITE
+    )
+    draw_sound_button()
  
  
 # ---------------------------------
@@ -619,6 +1053,7 @@ def draw_menu():
 # ---------------------------------
  
 def draw_difficulty():
+    """Show the available challenge settings before a new run."""
     draw_header("SELECT DIFFICULTY", "Pick a challenge, then follow the tutorial.")
  
     for i, name in enumerate(DIFFICULTIES):
@@ -644,6 +1079,7 @@ def draw_difficulty():
 # ---------------------------------
  
 def draw_leaderboard():
+    """Display the top scores for the currently selected difficulty."""
     draw_header("LEADERBOARD", "TOP SCORES BY DIFFICULTY")
  
     draw_panel(
@@ -683,13 +1119,13 @@ def draw_leaderboard():
             f'{i + 1}. {score["name"]} - {score["waves"]} waves',
             SMALL, WHITE,
             screen.get_width() // 2 - 210,
-            235 + i * 28
+            235 + i * 24
         )
  
     draw_text(
         "Top 10 scores for this difficulty.",
         SMALL, GREY,
-        screen.get_width() // 2, 500, center=True
+        screen.get_width() // 2, 520, center=True
     )
  
     add_button(
@@ -706,9 +1142,14 @@ def draw_leaderboard():
 # ---------------------------------
 
 def draw_score_entry():
+    """Show the game-over summary and controls for saving a leaderboard name."""
     compact = screen.get_height() < 560
     wave_label = "WAVE" if final_score == 1 else "WAVES"
-    draw_header("GAME OVER", f"YOU SURVIVED {final_score} {wave_label}")
+    credits_earned = game["run_credits_earned"] if game else 0
+    draw_header(
+        "GAME OVER",
+        f"YOU SURVIVED {final_score} {wave_label}  |  +{credits_earned} CREDITS"
+    )
 
     panel_width = min(700, screen.get_width() - 40)
     panel_x = (screen.get_width() - panel_width) // 2
@@ -761,12 +1202,14 @@ def draw_score_entry():
 # ---------------------------------
  
 def draw_fullscreen_modal_background():
+    """Draw a full-canvas backdrop for a message that pauses the game."""
     screen.fill(BLACK)
     panel = pygame.Rect(8, 8, screen.get_width() - 16, screen.get_height() - 16)
     draw_panel(panel, CYAN, PANEL, 3)
 
 
 def draw_email():
+    """Show the current email and the player's open, ignore, or report choices."""
     email = game["pending_email"] if game else None
     if not email:
         draw_header("NO NEW EMAIL", "Start another wave to receive an email.")
@@ -780,26 +1223,78 @@ def draw_email():
 
     compact = screen.get_height() < 560
     draw_fullscreen_modal_background()
-    draw_header("INCOMING EMAIL", "Check the message, then choose what to do.")
+    draw_header("INCOMING EMAIL", "Review the message before choosing an action.")
 
-    text_x = 32
-    text_width = screen.get_width() - 64
-    label_font = SMALL if compact else FONT
-    draw_text(
-        f"FROM: {email['sender']}",
-        label_font, WHITE, text_x, 145
-    )
-    draw_text(
-        f"SUBJECT: {email['subject']}",
-        label_font, GREEN, text_x, 185
-    )
+    width = screen.get_width()
+    height = screen.get_height()
+    margin = max(24, min(70, width // 14))
+    card = pygame.Rect(margin, 135, width - margin * 2, height - 270)
+    draw_panel(card, CYAN, (10, 17, 21), 2)
 
-    character_width = max(1, SMALL.size("M")[0])
-    wrap_width = max(20, text_width // character_width)
-    for index, line in enumerate(textwrap.wrap(email["body"], width=wrap_width)):
+    toolbar = pygame.Rect(card.x + 2, card.y + 2, card.width - 4, 42)
+    pygame.draw.rect(screen, (20, 34, 40), toolbar, border_radius=7)
+    draw_text("MAILBOX  /  INBOX", SMALL, CYAN, toolbar.x + 16, toolbar.y + 10)
+    draw_text("1 NEW MESSAGE", SMALL, GREEN, toolbar.right - 190, toolbar.y + 10)
+
+    content_x = card.x + 24
+    content_right = card.right - 24
+    details_y = toolbar.bottom + 18
+    detail_font = SMALL if compact else FONT
+    draw_text("FROM", SMALL, GREY, content_x, details_y)
+    draw_text(
+        f"{email['sender']}  |  {email['department']}",
+        detail_font, WHITE, content_x + 90, details_y - 2
+    )
+    sender_email = email.get("sender_email")
+    if sender_email:
         draw_text(
-            line, SMALL, WHITE, text_x,
-            225 + index * 26
+            sender_email, SMALL, GREY,
+            content_x + 90, details_y + 22
+        )
+    recipient_offset = 54 if sender_email else 34
+    draw_text(
+        "TO", SMALL, GREY,
+        content_x, details_y + recipient_offset
+    )
+    draw_text(
+        "Network Defender",
+        SMALL, WHITE,
+        content_x + 90, details_y + recipient_offset
+    )
+    received = "RECEIVED  |  JUST NOW"
+    received_image = SMALL.render(received, True, GREY)
+    screen.blit(
+        received_image,
+        (content_right - received_image.get_width(), details_y + recipient_offset + 4)
+    )
+
+    subject_y = details_y + (98 if sender_email else 78 if compact else 86)
+    pygame.draw.line(
+        screen, (55, 80, 88),
+        (content_x, subject_y - 12), (content_right, subject_y - 12), 1
+    )
+    draw_text("SUBJECT", SMALL, GREY, content_x, subject_y)
+    draw_text(
+        email["subject"], SUBTITLE if not compact else FONT, GREEN,
+        content_x, subject_y + 30
+    )
+
+    body_y = subject_y + 84
+    body_panel = pygame.Rect(
+        content_x - 8,
+        body_y - 10,
+        content_right - content_x + 16,
+        max(60, card.bottom - body_y - 22)
+    )
+    draw_panel(body_panel, (45, 70, 78), (7, 13, 17), 1)
+    character_width = max(1, SMALL.size("M")[0])
+    wrap_width = max(20, (body_panel.width - 36) // character_width)
+    for index, line in enumerate(
+        textwrap.wrap(email["body"], width=wrap_width)
+    ):
+        draw_text(
+            line, SMALL, WHITE,
+            body_panel.x + 18, body_panel.y + 16 + index * 26
         )
 
     button_width = min(220, (screen.get_width() - 96) // 3)
@@ -808,10 +1303,10 @@ def draw_email():
         screen.get_width() - (button_width * 3 + button_gap * 2)
     ) // 2
     button_height = 52 if compact else 58
-    button_y = screen.get_height() - button_height - 40
+    button_y = screen.get_height() - button_height - 36
     draw_text(
-        "Open, ignore, or report the email to continue.",
-        SMALL, GREY, screen.get_width() // 2, button_y - 30, center=True
+        "Choose what to do with this message:",
+        SMALL, GREY, screen.get_width() // 2, button_y - 22, center=True
     )
     buttons = [
         ("OPEN EMAIL", "email_open", ORANGE),
@@ -833,6 +1328,7 @@ def draw_email():
 
 
 def draw_how():
+    """Display the rules and basic controls for the game."""
     draw_header("HOW TO PLAY", "PROTECT YOUR NETWORK")
  
     draw_panel(
@@ -842,19 +1338,20 @@ def draw_how():
     )
  
     lines = [
-        "1. Your devices are the PC, laptop, phone and printer.",
-        "2. Risk rises when unwanted software spreads.",
-        "3. Use your funding to buy protection and upgrades.",
-        "4. At 100% risk, use a recovery to reset that item.",
-        "5. Protect the network and database through each wave.",
-        "6. Green is low, orange means watch it, pink is high.",
-        "7. Check emails between waves: report fake ones, open real ones.",
-        "8. Antivirus can stop a Trojan doubling infection.",
-        "9. Press NEXT WAVE 10 times quickly to double infection."
+        "1. Devices: PC, laptop, phone and printer.",
+        "2. Risk rises as malware spreads.",
+        "3. The dashboard HINT suggests your next useful action.",
+        "4. Spend funding in UPGRADES for protection or antivirus.",
+        "5. NETWORK ASSETS protects Router, Switch and Network.",
+        "6. At 100% risk, RECOVERY resets the first failed item.",
+        "7. Green is low, orange is a warning, pink is high risk.",
+        "8. Report suspicious emails; open legitimate ones.",
+        "9. Antivirus can block Trojans and slow infection.",
+        "10. Click NEXT WAVE 10 times quickly to trigger a Trojan."
     ]
  
-    line_spacing = 42 if len(lines) > 6 else 55
-    start_y = 185 if len(lines) > 6 else 205
+    line_spacing = 34 if len(lines) > 6 else 55
+    start_y = 175 if len(lines) > 6 else 205
     for i, line in enumerate(lines):
         draw_text(
             line, SMALL, WHITE,
@@ -872,6 +1369,7 @@ def draw_how():
  
  
 def draw_tutorial():
+    """Guide a new player through buying protection before the first wave."""
     draw_header("TUTORIAL - WAVE 1", "A quick first mission: protect a device")
     draw_panel(
         (screen.get_width() // 2 - 390, 145, 780, 430),
@@ -936,6 +1434,7 @@ def draw_tutorial():
 # ---------------------------------
  
 def get_risk_color(value):
+    """Choose green, orange, or pink to make risk level easy to scan."""
     if value >= 75:
         return PINK
     if value >= 40:
@@ -944,6 +1443,7 @@ def get_risk_color(value):
 
 
 def draw_bar(label, value, rect):
+    """Draw a labeled risk bar for the regular dashboard layout."""
     x, y, w, h = rect
     color = get_risk_color(value)
  
@@ -972,6 +1472,7 @@ def draw_bar(label, value, rect):
  
  
 def draw_compact_bar(label, value, rect):
+    """Draw a smaller risk bar when the game canvas is short."""
     x, y, width, _ = rect
     draw_text(f"{label}: {value}% risk", SMALL, WHITE, x, y)
 
@@ -988,7 +1489,105 @@ def draw_compact_bar(label, value, rect):
     pygame.draw.rect(screen, WHITE, track, 1, border_radius=4)
 
 
+def get_game_hint():
+    """Return a short next-step hint based on the current run's highest risk."""
+    if game is None:
+        return "Start a game to see live tips.", CYAN
+
+    assets = list(game["devices"].items())
+    assets.extend(game["infrastructure"].items())
+    assets.append(("Database", game["database"]))
+
+    critical = next(
+        ((name, item) for name, item in assets if item["infection"] >= 100),
+        None
+    )
+    if critical:
+        name, _ = critical
+        if game["recoveries"] > 0:
+            return (
+                f"{name} is at 100% risk. Use RECOVERY to reset the first failed item.",
+                PINK
+            )
+        return (
+            f"{name} is at 100% risk. RECOVERY is empty; check upgrades and defenses.",
+            PINK
+        )
+
+    name, item = max(assets, key=lambda asset: asset[1]["infection"])
+    risk = item["infection"]
+    if risk >= 75:
+        if name == "Database":
+            return (
+                f"Database risk is {risk}%. Upgrade it in UPGRADES before it reaches 100%.",
+                PINK
+            )
+        if name in game["infrastructure"]:
+            return (
+                f"{name} risk is {risk}%. Protect it in UPGRADES > NETWORK ASSETS.",
+                PINK
+            )
+        return (
+            f"{name} risk is {risk}%. Add protection or antivirus in UPGRADES > {name}.",
+            PINK
+        )
+
+    if risk > 0:
+        if name == "Database":
+            return (
+                f"Database risk is {risk}%. Upgrade it in UPGRADES to slow its spread.",
+                ORANGE
+            )
+        if name in game["infrastructure"]:
+            return (
+                f"{name} risk is {risk}%. Add protection in UPGRADES > NETWORK ASSETS.",
+                ORANGE
+            )
+        return (
+            f"{name} risk is {risk}%. Protection and antivirus are available in UPGRADES.",
+            ORANGE
+        )
+
+    if game["funding"] < 10:
+        return (
+            "Funding is low. Complete a wave for income, then invest in protection.",
+            CYAN
+        )
+    return (
+        "Before NEXT WAVE, invest in protection. Router, Switch, and Network upgrades are in NETWORK ASSETS.",
+        CYAN
+    )
+
+
+def draw_game_hint():
+    """Show a readable, context-sensitive hint on the game dashboard."""
+    hint, accent = get_game_hint()
+    compact = screen.get_height() < 600
+    summary_y = 120 if compact else 135
+    summary_height = 75 if compact else 110
+    hint_height = 25 if compact else 30
+    hint_rect = pygame.Rect(
+        42,
+        summary_y + summary_height - hint_height - 4,
+        screen.get_width() - 84,
+        hint_height
+    )
+    draw_panel(hint_rect, accent, (8, 15, 20), 1)
+    draw_text("HINT", SMALL, accent, hint_rect.x + 8, hint_rect.y + 2)
+
+    character_width = max(1, SMALL.size("M")[0])
+    max_characters = max(20, (hint_rect.width - 80) // character_width)
+    visible_hint = textwrap.shorten(
+        hint, width=max_characters, placeholder="..."
+    )
+    draw_text(
+        visible_hint, SMALL, WHITE,
+        hint_rect.x + 68, hint_rect.y + 2
+    )
+
+
 def draw_game():
+    """Render the live network dashboard and its next-action buttons."""
     current = game
     compact = screen.get_height() < 600
     draw_header(
@@ -998,7 +1597,7 @@ def draw_game():
 
     summary_y = 120 if compact else 135
     summary_height = 75 if compact else 110
-    summary_text_y = summary_y + 22 if compact else 165
+    summary_text_y = summary_y + 13 if compact else 165
     draw_panel(
         (30, summary_y, screen.get_width() - 60, summary_height),
         GREEN
@@ -1101,20 +1700,22 @@ def draw_game():
             action, accent
         )
 
-    if not compact:
-        draw_text(
-            "Check each risk level, then choose your next action.",
-            SMALL, GREY,
-            screen.get_width() // 2, button_y + button_height + 14,
-            center=True
-        )
-
     menu_height = 34 if compact else 48
     menu_y = screen.get_height() - menu_height - (10 if compact else 27)
     add_button(
         "MAIN MENU",
         (35, menu_y, 150, menu_height),
         "menu", WHITE, SMALL
+    )
+    add_button(
+        "SETTINGS",
+        (screen.get_width() - 185, menu_y, 150, menu_height),
+        "settings", CYAN, SMALL
+    )
+    add_button(
+        "PAUSE [ESC/P]",
+        (35, 18, 175, 42),
+        "pause", CYAN, SMALL
     )
     draw_sound_button()
  
@@ -1124,6 +1725,7 @@ def draw_game():
 # ---------------------------------
  
 def draw_placeholder(title, description, return_to="game"):
+    """Show a temporary screen with a button back to the game."""
     draw_header(title, description)
  
     draw_panel(
@@ -1154,30 +1756,252 @@ def draw_placeholder(title, description, return_to="game"):
 
 
 def draw_upgrades():
-    draw_header("UPGRADES", f"FUNDING: £{game['funding'] if game else 0}")
-    draw_panel((30, 145, screen.get_width() - 60, 420), GREEN)
+    """Show device cards and the separate network-wide database upgrade."""
+    draw_header(
+        "UPGRADES",
+        f"FUNDING: £{game['funding'] if game else 0}  |  PICK A DEVICE"
+    )
+    draw_panel((50, 145, screen.get_width() - 100, 420), GREEN, (8, 15, 20))
 
-    names = list(game["devices"].keys()) if game else ["PC"]
-    for i, name in enumerate(names):
-        y = 175 + i * 55
+    if game:
+        device_colors = {
+            "PC": CYAN,
+            "Laptop": GREEN,
+            "Phone": PINK,
+            "Printer": ORANGE
+        }
+        for index, (name, device) in enumerate(game["devices"].items()):
+            column = index % 2
+            row = index // 2
+            x = 80 + column * 480
+            y = 160 + row * 130
+            accent = device_colors.get(name, CYAN)
+            card = (x, y, 455, 118)
+            draw_interactive_card(
+                card, "device_" + name, name, accent
+            )
+            pygame.draw.circle(
+                screen, (25, 45, 50), (x + 38, y + 34), 23
+            )
+            pygame.draw.circle(
+                screen, accent, (x + 38, y + 34), 23, 2
+            )
+            draw_text(
+                name[:2].upper(), SMALL, WHITE, x + 38, y + 34,
+                center=True
+            )
+            draw_text(name, SUBTITLE, WHITE, x + 72, y + 12)
+            draw_upgrade_meter(
+                "RISK", device["infection"],
+                (x + 72, y + 52, 145), get_risk_color(device["infection"])
+            )
+            draw_upgrade_meter(
+                "PROTECTION", device["protection"],
+                (x + 245, y + 52, 165), CYAN
+            )
+            draw_text(">", SUBTITLE, accent, x + 425, y + 17, center=True)
+
+        database = game["database"]
+        database_maxed = database["level"] >= 5
+        database_cost = database["level"] * 50
+        database_label = (
+            f"DATABASE MAX | LV {database['level']}/5"
+            if database_maxed
+            else (
+                f"NEED £{database_cost} | DATABASE"
+                if game["funding"] < database_cost
+                else f"UPGRADE DATABASE | £{database_cost}"
+            )
+        )
+        draw_panel((80, 430, 935, 58), ORANGE, (15, 23, 26), 1)
+        draw_text("NETWORK DATABASE", SMALL, ORANGE, 105, 436)
+        draw_text(
+            f"Level {database['level']}/5 | Protects all devices",
+            SMALL, GREY, 105, 459
+        )
         add_button(
-            name,
-            (55, y, 180, 44),
-            "device_" + name,
-            GREEN if name == selected_device else WHITE,
+            database_label,
+            (680, 436, 310, 46),
+            "upgrade_database",
+            GREY if database_maxed or game["funding"] < database_cost else ORANGE,
+            SMALL
+        )
+    else:
+        draw_text(
+            "Start a game to buy upgrades.",
+            SMALL, GREY, screen.get_width() // 2, 220, center=True
+        )
+
+    add_button(
+        "NETWORK ASSETS",
+        (80, 505, 310, 52),
+        "network_upgrades", CYAN
+    )
+    add_button(
+        "BACK TO DASHBOARD",
+        (470, 505, 300, 52),
+        "game", GREEN
+    )
+    draw_sound_button()
+
+
+def draw_network_upgrades():
+    """Show protection upgrades for the router, switch, and network."""
+    if not game:
+        return
+
+    draw_header(
+        "NETWORK ASSETS",
+        f"FUNDING: £{game['funding']}  |  IMPROVE INFRASTRUCTURE"
+    )
+    draw_panel((50, 145, screen.get_width() - 100, 420), CYAN, (8, 15, 20))
+
+    colors = {"Router": CYAN, "Switch": GREEN, "Network": PINK}
+    for index, (name, asset) in enumerate(game["infrastructure"].items()):
+        accent = colors[name]
+        y = 160 + index * 115
+        draw_panel((80, y, 935, 100), accent, (15, 23, 26), 1)
+        pygame.draw.circle(screen, accent, (125, y + 50), 25, 2)
+        draw_text(name[:2].upper(), SMALL, accent, 125, y + 50, center=True)
+        draw_text(name, SUBTITLE, WHITE, 165, y + 12)
+        draw_upgrade_meter(
+            "RISK", asset["infection"], (165, y + 52, 300),
+            get_risk_color(asset["infection"])
+        )
+        draw_upgrade_meter(
+            "PROTECTION", asset["protection"], (500, y + 52, 300), accent
+        )
+        label = (
+            "MAX"
+            if asset["protection"] >= 100
+            else (
+                "NEED £10"
+                if game["funding"] < 10
+                else "PROTECT +10 | £10"
+            )
+        )
+        add_button(
+            label,
+            (800, y + 24, 190, 52),
+            "protect_" + name.lower(),
+            GREY if asset["protection"] >= 100 or game["funding"] < 10 else accent,
             SMALL
         )
 
-    add_button("PROTECT £10", (260, 175, 250, 44), "protect_device", GREEN, SMALL)
-    add_button("ANTIVIRUS £20", (260, 230, 250, 44), "buy_antivirus", CYAN, SMALL)
-    add_button("PASSWORD £15", (260, 285, 250, 44), "improve_password", PINK, SMALL)
-    add_button("UPGRADE DATABASE", (260, 340, 250, 44), "upgrade_database", ORANGE, SMALL)
+    add_button(
+        "BACK TO UPGRADES",
+        (screen.get_width() // 2 - 180, 505, 360, 52),
+        "upgrades", GREEN
+    )
+    draw_sound_button()
 
-    add_button("BACK TO DASHBOARD", (260, 470, 250, 58), "game", GREEN)
+
+def draw_device_upgrades():
+    """Show protection, antivirus, and password options for one device."""
+    if not game or selected_device not in game["devices"]:
+        return
+
+    device = game["devices"][selected_device]
+    draw_header(
+        f"{selected_device} UPGRADES",
+        f"FUNDING: £{game['funding']}  |  IMPROVE THIS DEVICE"
+    )
+    draw_panel((50, 145, screen.get_width() - 100, 420), CYAN, (8, 15, 20))
+
+    draw_panel((80, 160, 935, 70), CYAN, (15, 23, 26), 1)
+    draw_upgrade_meter(
+        "RISK", device["infection"], (110, 170, 335),
+        get_risk_color(device["infection"])
+    )
+    draw_upgrade_meter(
+        "PROTECTION", device["protection"], (600, 170, 350), CYAN
+    )
+
+    protection_label = (
+        "MAX"
+        if device["protection"] >= 100
+        else (
+            "NEED £10"
+            if game["funding"] < 10
+            else "PROTECT +10 | £10"
+        )
+    )
+    antivirus_label = (
+        "INSTALLED"
+        if device["antivirus"]
+        else (
+            "NEED £20"
+            if game["funding"] < 20
+            else "BUY ANTIVIRUS | £20"
+        )
+    )
+    password_label = (
+        "SECURED"
+        if device["password"]
+        else (
+            "NEED £15"
+            if game["funding"] < 15
+            else "BUY PASSWORD | £15"
+        )
+    )
+
+    upgrade_rows = [
+        (
+            "PROTECTION",
+            "Adds 10 protection to this device.",
+            protection_label,
+            "protect_device_" + selected_device,
+            "+",
+            GREY
+            if device["protection"] >= 100 or game["funding"] < 10
+            else GREEN
+        ),
+        (
+            "ANTIVIRUS",
+            "Slows infections and blocks Trojan attacks.",
+            antivirus_label,
+            "buy_antivirus",
+            "AV",
+            GREY
+            if device["antivirus"] or game["funding"] < 20
+            else CYAN
+        ),
+        (
+            "PASSWORD",
+            "Lowers infection growth and chance.",
+            password_label,
+            "improve_password",
+            "PW",
+            GREY
+            if device["password"] or game["funding"] < 15
+            else PINK
+        )
+    ]
+    for index, (name, description, label, action, icon, accent) in enumerate(upgrade_rows):
+        y = 245 + index * 78
+        draw_panel((80, y, 935, 68), accent, (15, 23, 26), 1)
+        pygame.draw.circle(screen, accent, (120, y + 34), 19, 2)
+        draw_text(icon, SMALL, accent, 120, y + 34, center=True)
+        draw_text(name, SMALL, accent, 155, y + 10)
+        draw_text(description, SMALL, WHITE, 155, y + 36)
+        add_button(
+            label,
+            (690, y + 8, 300, 52),
+            action,
+            accent,
+            SMALL
+        )
+
+    add_button(
+        "BACK TO DEVICES",
+        (screen.get_width() // 2 - 180, 505, 360, 52),
+        "upgrades", WHITE
+    )
     draw_sound_button()
 
 
 def draw_recovery():
+    """Show how many recoveries remain and offer the recovery action."""
     draw_header("RECOVERY", f"RECOVERIES AVAILABLE: {game['recoveries'] if game else 0}")
     draw_panel((screen.get_width() // 2 - 350, 150, 700, 390), CYAN)
     draw_text("Use one recovery to reset the first item at 100% risk.", FONT, WHITE,
@@ -1190,6 +2014,7 @@ def draw_recovery():
 
 
 def draw_threats():
+    """List infection levels and warning states for network assets."""
     draw_header("DEVICE STATUS", "RISK LEVELS")
     draw_panel((screen.get_width() // 2 - 350, 145, 700, 420), ORANGE)
 
@@ -1218,6 +2043,7 @@ def draw_threats():
 # ---------------------------------
  
 def change_lb(direction):
+    """Move the leaderboard selection one difficulty in either direction."""
     global leaderboard_difficulty
  
     index = DIFFICULTIES.index(leaderboard_difficulty)
@@ -1228,11 +2054,14 @@ def change_lb(direction):
  
  
 def handle_action(action):
+    """Apply a button action by changing game data or switching screens."""
     global screen_name, difficulty, game, selected_device, game_over
-    global leaderboard_difficulty, SOUND_ENABLED, player_name, final_score
+    global DATABASE_STATIC_ENABLED
+    global leaderboard_difficulty, player_name, final_score
     global score_entry_message, notice_timer
     global next_wave_press_count, next_wave_press_started
-    global fullscreen, screen, running
+    global fullscreen, display_surface, running, progression_return_screen
+    global settings_return_screen
 
     modal_actions = (
         "email_open", "email_ignore", "email_report"
@@ -1241,23 +2070,21 @@ def handle_action(action):
         next_wave_press_count = 0
         next_wave_press_started = 0
  
-    if action == "toggle_sound":
-        SOUND_ENABLED = not SOUND_ENABLED
-        arcade_audio.set_muted(not SOUND_ENABLED)
- 
-        show_notice(
-            "Sound enabled" if SOUND_ENABLED else "Sound muted"
-        )
- 
-        if SOUND_ENABLED:
-            play_sound("menu_select")
- 
-        return
- 
     if action == "quit":
         running = False
         return
+    if action == "database_static_toggle":
+        DATABASE_STATIC_ENABLED = not DATABASE_STATIC_ENABLED
+        if not DATABASE_STATIC_ENABLED:
+            arcade_audio.stop_database_static()
+        show_notice(
+            "Database static enabled"
+            if DATABASE_STATIC_ENABLED
+            else "Database static disabled"
+        )
+        return
 
+    # Save the finished run's score, then move to the leaderboard.
     if action == "submit_score":
         name = player_name.strip()
         if not name:
@@ -1271,7 +2098,54 @@ def handle_action(action):
     if action == "menu":
         screen_name = "menu"
         play_sound("back")
- 
+
+    elif action == "settings":
+        settings_return_screen = (
+            "game" if screen_name == "game" else "menu"
+        )
+        screen_name = "settings"
+        play_sound("menu_select")
+
+    elif action == "settings_back":
+        screen_name = settings_return_screen
+
+    elif action == "pause":
+        if game and not game["game_over"]:
+            screen_name = "pause"
+            play_sound("menu_select")
+
+    elif action == "resume":
+        screen_name = "game"
+        play_sound("back")
+
+    elif action == "progression":
+        progression_return_screen = (
+            "pause" if screen_name == "pause" else "menu"
+        )
+        screen_name = "progression"
+        play_sound("menu_select")
+
+    elif action == "progression_back":
+        screen_name = progression_return_screen
+
+    elif action.startswith("buy_persistent_"):
+        # Spend long-term credits and save the new upgrade level.
+        upgrade_id = action[len("buy_persistent_"):]
+        upgrade = PERSISTENT_UPGRADES.get(upgrade_id)
+        if upgrade is not None:
+            level = PROGRESSION[upgrade_id]
+            cost = upgrade["cost"] * (level + 1)
+            if level >= upgrade["max_level"]:
+                show_notice("Upgrade is already at maximum level")
+            elif PROGRESSION["credits"] < cost:
+                show_notice(f"Not enough upgrade credits: {cost} needed")
+            else:
+                PROGRESSION["credits"] -= cost
+                PROGRESSION[upgrade_id] += 1
+                save_progression()
+                play_sound("upgrade")
+                show_notice(f"{upgrade['name']} upgraded to level {level + 1}")
+
     elif action == "difficulty":
         screen_name = "difficulty"
         play_sound("new_game")
@@ -1285,6 +2159,7 @@ def handle_action(action):
         play_sound("how_to_play")
  
     elif action.startswith("diff_"):
+        # Start a new run at the chosen difficulty and show its tutorial.
         difficulty = action.split("_", 1)[1]
         game = create_game(difficulty)
         game_over = False
@@ -1327,6 +2202,10 @@ def handle_action(action):
         screen_name = "upgrades"
         play_sound("menu_select")
  
+    elif action == "network_upgrades":
+        screen_name = "network_upgrades"
+        play_sound("menu_select")
+
     elif action == "recovery":
         screen_name = "recovery"
         play_sound("menu_select")
@@ -1336,6 +2215,7 @@ def handle_action(action):
         play_sound("critical_alert")
  
     elif action in ("email_open", "email_ignore", "email_report"):
+        # Resolve the email choice before returning to the dashboard.
         if game and game["pending_email"]:
             email = game["pending_email"]
             if action == "email_report":
@@ -1374,16 +2254,20 @@ def handle_action(action):
 
     elif action.startswith("device_"):
         selected_device = action.split("_", 1)[1]
-        show_notice(f"{selected_device} selected")
+        screen_name = "device_upgrades"
+        play_sound("menu_select")
 
-    elif action == "protect_device":
-        protect_selected_device()
+    elif action.startswith("protect_device_"):
+        protect_device(action[len("protect_device_"):])
 
     elif action == "buy_antivirus":
         buy_antivirus()
 
     elif action == "improve_password":
         improve_password()
+
+    elif action.startswith("protect_") and action[8:] in ("router", "switch", "network"):
+        protect_infrastructure(action[8:].title())
 
     elif action == "upgrade_database":
         upgrade_database()
@@ -1395,6 +2279,7 @@ def handle_action(action):
         screen_name = "game"
 
     elif action == "attack":
+        # Resolve one wave, award funding, and check for events or game over.
         if game and not game["game_over"]:
             now = pygame.time.get_ticks()
             elapsed = now - next_wave_press_started
@@ -1438,6 +2323,16 @@ def handle_action(action):
                     game["game_over"] = True
                     game_over = True
                     final_score = max(0, game["wave"] - 1)
+                    if not game["run_reward_claimed"]:
+                        difficulty_multiplier = DIFFICULTIES.index(
+                            game["difficulty"]
+                        ) + 1
+                        game["run_credits_earned"] = (
+                            final_score * difficulty_multiplier
+                        )
+                        PROGRESSION["credits"] += game["run_credits_earned"]
+                        game["run_reward_claimed"] = True
+                        save_progression()
                     player_name = ""
                     score_entry_message = ""
                     screen_name = "score_entry"
@@ -1454,14 +2349,15 @@ def handle_action(action):
                     notice_timer = 0
  
     elif action == "fullscreen":
+        # Switch between the resizable window and the full display.
         fullscreen = not fullscreen
  
         if fullscreen:
-            screen = pygame.display.set_mode(
+            display_surface = pygame.display.set_mode(
                 (0, 0), pygame.FULLSCREEN
             )
         else:
-            screen = pygame.display.set_mode(
+            display_surface = pygame.display.set_mode(
                 (WIDTH, HEIGHT), pygame.RESIZABLE
             )
  
@@ -1471,6 +2367,7 @@ def handle_action(action):
 # ---------------------------------
 
 def handle_name_input(event):
+    """Update the leaderboard name field from a keyboard event."""
     global player_name, score_entry_message
 
     if event.key == pygame.K_BACKSPACE:
@@ -1487,16 +2384,40 @@ def handle_name_input(event):
         score_entry_message = ""
 
 
+# Start the music, then redraw the current screen and handle input each frame.
 running = True
+arcade_audio.start_music()
 play_sound("boot")
  
 while running:
+    database_infection = (
+        game["database"]["infection"]
+        if (
+            DATABASE_STATIC_ENABLED
+            and game is not None
+            and not game["game_over"]
+        )
+        else 0
+    )
+    arcade_audio.set_database_static(database_infection)
+
+    # Rebuild clickable regions before drawing the screen for this frame.
     hitboxes = []
     draw_circuit_background()
  
+    # Draw only the screen named by the current menu/game state.
     if screen_name == "menu":
         draw_menu()
  
+    elif screen_name == "settings":
+        draw_settings()
+
+    elif screen_name == "pause":
+        draw_pause()
+
+    elif screen_name == "progression":
+        draw_progression()
+
     elif screen_name == "difficulty":
         draw_difficulty()
  
@@ -1517,6 +2438,12 @@ while running:
  
     elif screen_name == "upgrades":
         draw_upgrades()
+
+    elif screen_name == "network_upgrades":
+        draw_network_upgrades()
+
+    elif screen_name == "device_upgrades":
+        draw_device_upgrades()
  
     elif screen_name == "recovery":
         draw_recovery()
@@ -1527,7 +2454,11 @@ while running:
     elif screen_name == "email":
         draw_email()
 
-    # Temporary notification
+    draw_database_corruption()
+    if screen_name == "game":
+        draw_game_hint()
+
+    # Show short-lived messages such as purchase results or warnings.
     if notice_timer > 0:
         notice_timer -= clock.get_time() / 1000
  
@@ -1544,8 +2475,8 @@ while running:
             center=True
         )
  
-    # Hover sound plays only when entering a button
-    mouse_pos = pygame.mouse.get_pos()
+    # Play one hover sound when the pointer first enters a button.
+    mouse_pos = window_to_canvas(pygame.mouse.get_pos())
  
     current_hover = next(
         (label for rect, action, label in hitboxes
@@ -1558,7 +2489,7 @@ while running:
  
     hovered_button = current_hover
  
-    # Events
+    # Handle keyboard, mouse, resize, and close events.
     for event in pygame.event.get():
  
         if event.type == pygame.QUIT:
@@ -1573,29 +2504,89 @@ while running:
                 elif event.key == pygame.K_F11:
                     handle_action("fullscreen")
             elif event.key == pygame.K_ESCAPE:
-                screen_name = "menu"
-                play_sound("select")
+                if screen_name == "game":
+                    handle_action("pause")
+                elif screen_name == "pause":
+                    handle_action("resume")
+                elif screen_name == "progression":
+                    handle_action("progression_back")
+                elif screen_name == "device_upgrades":
+                    handle_action("upgrades")
+                elif screen_name == "network_upgrades":
+                    handle_action("upgrades")
+                elif screen_name == "settings":
+                    handle_action("settings_back")
+                else:
+                    screen_name = "menu"
+                    play_sound("select")
+            elif event.key == pygame.K_p:
+                if screen_name == "game":
+                    handle_action("pause")
+                elif screen_name == "pause":
+                    handle_action("resume")
  
             elif event.key == pygame.K_F11:
                 handle_action("fullscreen")
  
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             play_sound("click")
+            mouse_position = window_to_canvas(event.pos)
  
             for rect, action, label in hitboxes:
-                if rect.collidepoint(event.pos):
-                    handle_action(action)
+                if rect.collidepoint(mouse_position):
+                    if action in ("volume_slider", "settings_volume_slider"):
+                        volume_slider_dragging = True
+                        if action == "settings_volume_slider":
+                            volume_slider_bounds = (
+                                screen.get_width() // 2 - 285,
+                                560
+                            )
+                        else:
+                            volume_slider_bounds = (
+                                screen.get_width() - 200,
+                                130
+                            )
+                        set_sound_volume_from_x(
+                            mouse_position[0],
+                            volume_slider_bounds[0],
+                            volume_slider_bounds[1]
+                        )
+                    else:
+                        handle_action(action)
                     break
+
+        elif event.type == pygame.MOUSEMOTION and volume_slider_dragging:
+            mouse_position = window_to_canvas(event.pos)
+            if volume_slider_bounds is not None:
+                set_sound_volume_from_x(
+                    mouse_position[0],
+                    volume_slider_bounds[0],
+                    volume_slider_bounds[1]
+                )
+
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            volume_slider_dragging = False
+            volume_slider_bounds = None
  
         elif event.type == pygame.VIDEORESIZE and not fullscreen:
-            screen = pygame.display.set_mode(
+            display_surface = pygame.display.set_mode(
                 event.size, pygame.RESIZABLE
             )
  
+    # Scale the fixed canvas to the window and display the completed frame.
+    scaled_width, scaled_height, offset_x, offset_y = canvas_viewport()
+    scaled_screen = pygame.transform.smoothscale(
+        screen, (scaled_width, scaled_height)
+    )
+    display_surface.fill(BLACK)
+    display_surface.blit(scaled_screen, (offset_x, offset_y))
     pygame.display.flip()
     clock.tick(60)
  
  
+# Shut down audio, Pygame, and the optional local leaderboard server.
+arcade_audio.stop_music()
+arcade_audio.stop_database_static()
 pygame.quit()
 if LEADERBOARD_SERVER is not None:
     LEADERBOARD_SERVER.shutdown()
