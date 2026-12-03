@@ -7,6 +7,12 @@ import random
 import json
 import os
 import textwrap
+import smtplib
+import secrets
+import string
+import threading
+from datetime import datetime
+from email.message import EmailMessage
 from lan_leaderboard import PORT as LEADERBOARD_PORT
 from lan_leaderboard import get_local_ip, start_server
 from cyber_sounds import CyberSounds
@@ -30,6 +36,31 @@ PINK = (255, 55, 180)
 CYAN = (50, 225, 255)
 GREY = (145, 155, 160)
 ORANGE = (255, 160, 55)
+
+# Standard and colour-blind-friendly UI palettes.
+NORMAL_COLOURS = {
+    "GREEN": GREEN,
+    "PINK": PINK,
+    "CYAN": CYAN,
+    "ORANGE": ORANGE,
+}
+COLOUR_BLIND_COLOURS = {
+    "GREEN": (0, 158, 115),       # Bluish green
+    "PINK": (204, 121, 167),      # Purple
+    "CYAN": (86, 180, 233),       # Sky blue
+    "ORANGE": (230, 159, 0),       # Amber
+}
+COLOUR_BLIND_ENABLED = False
+
+
+def apply_colour_blind_palette():
+    """Switch the shared UI palette for improved red-green colour contrast."""
+    global GREEN, PINK, CYAN, ORANGE
+    palette = COLOUR_BLIND_COLOURS if COLOUR_BLIND_ENABLED else NORMAL_COLOURS
+    GREEN = palette["GREEN"]
+    PINK = palette["PINK"]
+    CYAN = palette["CYAN"]
+    ORANGE = palette["ORANGE"]
  
 # Fonts
 FONT = pygame.font.SysFont("consolas", 24)
@@ -39,7 +70,6 @@ SUBTITLE = pygame.font.SysFont("consolas", 28, bold=True)
  
 # Game / menu state
 screen_name = "menu"
-progression_return_screen = "menu"
 settings_return_screen = "menu"
 difficulty = "Normal"
 leaderboard_difficulty = "Normal"
@@ -71,46 +101,124 @@ DIFFICULTY_SETTINGS = {
 EMAILS = [
     {
         "fake": True,
+        "obvious": True,
         "sender": "Mia Carter",
         "department": "Parcel Delivery",
-        "subject": "Delivery status update",
-        "body": "Your recent delivery requires a status review. Check the tracking details to confirm the delivery information."
+        "subject": "Delivery confirmation needed",
+        "body": "Confirm your delivery by entering your password and card details now. Failure to respond immediately will result in your account and payment information being transferred for review."
     },
     {
         "fake": True,
+        "obvious": True,
         "sender": "Jordan Lee",
         "department": "Game Account Support",
-        "subject": "Account activity notification",
-        "body": "We noticed an account setting has recently changed. Please review your account activity."
+        "subject": "Suspicious login: verify now",
+        "body": "Someone accessed your account. Send your username, password, and security code through this message within ten minutes, or we will send your saved account data to the requesting service."
     },
     {
         "fake": True,
+        "obvious": True,
         "sender": "Ben Dover",
         "department": "Testing Department",
-        "subject": "Updated payment record",
-        "body": "A payment record has been updated. Please review the information for your department."
+        "subject": "Payroll record needs your bank details",
+        "body": "Your payroll profile was updated. Reply with your bank account number, online login, and identity document details to prevent the data from being rejected."
     },
     {
         "fake": True,
+        "obvious": True,
         "sender": "Priya Shah",
         "department": "Staff Services",
-        "subject": "Staff information update",
-        "body": "A staff information review is taking place. Please check the latest details."
+        "subject": "Staff identity review",
+        "body": "Complete the staff identity review now by replying with your password, address, date of birth, and national insurance number. Personal records will otherwise be released for verification."
     },
     {
         "fake": True,
+        "obvious": False,
         "sender": "Anthony Orajiaka",
         "department": "Software Updates",
         "sender_email": "Anthony.Orajiaka@gloscol.ac.uk",
-        "subject": "New security update",
-        "body": "A new update is available. Please check the details before proceeding."
+        "subject": "Security update requires login",
+        "body": "Install the mandatory update by signing in here and approving the request. It asks for your network password and two-factor code so it can synchronise your private files."
     },
     {
         "fake": True,
+        "obvious": False,
         "sender": "Morgan Reed",
         "department": "IT Service Desk",
-        "subject": "Storage limit notification",
-        "body": "Your department storage allocation is nearly full. A review is required before the next maintenance cycle."
+        "subject": "Storage access expires tonight",
+        "body": "Restore your storage access by replying with your work username and password. If you do not respond, the service will archive and export all saved documents."
+    },
+    {
+        "fake": True,
+        "obvious": True,
+        "sender": "Alex Morgan",
+        "department": "Document Sharing",
+        "subject": "Shared file access",
+        "body": "To view the shared file, reply with your account password and one-time security code so access can be enabled."
+    },
+    {
+        "fake": True,
+        "obvious": True,
+        "sender": "Taylor Quinn",
+        "department": "Rewards Desk",
+        "subject": "Prize claim information",
+        "body": "Reply with your date of birth, home address, and payment card details to complete the prize claim."
+    },
+    {
+        "fake": True,
+        "obvious": False,
+        "sender": "Robin Ellis",
+        "department": "Payroll",
+        "subject": "Direct deposit profile review",
+        "body": "A payroll profile change is pending. Reply with your bank account number and payroll password to confirm the direct deposit details."
+    },
+    {
+        "fake": True,
+        "obvious": False,
+        "sender": "Cameron Blake",
+        "department": "Cloud Services",
+        "subject": "Storage account review",
+        "body": "Reply with your work username and password to confirm your storage quota before the next file sync."
+    },
+    {
+        "fake": True,
+        "obvious": True,
+        "sender": "Lee Jordan",
+        "department": "Finance Office",
+        "subject": "Expense reimbursement check",
+        "body": "Reply with your employee login, bank details, and a photo of your ID to release the pending reimbursement."
+    },
+    {
+        "fake": True,
+        "obvious": False,
+        "sender": "Skyler Wood",
+        "department": "Mail Services",
+        "subject": "Mailbox access review",
+        "body": "A mailbox permission update is waiting. Confirm the change by replying with your work password and sign-in code."
+    },
+    {
+        "fake": True,
+        "obvious": True,
+        "sender": "Parker Reed",
+        "department": "Account Services",
+        "subject": "Verify account ownership",
+        "body": "Reply with your password and one-time sign-in code to prove you own the account and keep access enabled."
+    },
+    {
+        "fake": True,
+        "obvious": True,
+        "sender": "Jamie Fox",
+        "department": "Travel Claims",
+        "subject": "Travel expense payment",
+        "body": "Send your bank login and employee number by email so the travel payment can be processed."
+    },
+    {
+        "fake": True,
+        "obvious": False,
+        "sender": "Cory Hayes",
+        "department": "Records Office",
+        "subject": "Records access confirmation",
+        "body": "A records access change is pending. Reply with your staff password and sign-in code to confirm your profile."
     },
     {
         "fake": False,
@@ -139,16 +247,294 @@ EMAILS = [
         "department": "Sports Centre",
         "subject": "Booking confirmation",
         "body": "Your sports centre booking has been confirmed. The details are available in your booking information."
+    },
+    {
+        "fake": False,
+        "sender": "Avery Green",
+        "department": "Library Services",
+        "subject": "Study room reservation",
+        "body": "Your study room is booked for Thursday at 2:00 PM. You can review or cancel the reservation through the library website you normally use."
+    },
+    {
+        "fake": False,
+        "sender": "Jamie Wilson",
+        "department": "Student Services",
+        "subject": "Updated term dates",
+        "body": "The term dates have been updated on the student portal. Sign in using your normal bookmark if you need to check your timetable."
+    },
+    {
+        "fake": False,
+        "sender": "Drew Parker",
+        "department": "IT Support",
+        "subject": "Password safety reminder",
+        "body": "IT will never ask you to email your password or one-time code. If you have a concern, contact support using the details in the staff directory."
+    },
+    {
+        "fake": False,
+        "sender": "Harper Lane",
+        "department": "Sports Centre",
+        "subject": "Pool opening hours",
+        "body": "The pool will open at 8:00 AM on Saturday. Check the sports centre noticeboard for any later schedule changes."
+    },
+    {
+        "fake": False,
+        "sender": "Noah Kim",
+        "department": "Facilities",
+        "subject": "Building access schedule",
+        "body": "The east entrance will be closed for maintenance on Monday morning. Use the main entrance during this work."
+    },
+    {
+        "fake": False,
+        "sender": "Morgan Ellis",
+        "department": "Course Office",
+        "subject": "Workshop materials",
+        "body": "The slides from this week's workshop are available in the course area. Open the course site through your usual bookmark."
+    },
+    {
+        "fake": False,
+        "sender": "Reese Taylor",
+        "department": "Student Services",
+        "subject": "Campus map update",
+        "body": "The campus map has been updated to show the new study spaces. You can view it from the student services page."
+    },
+    {
+        "fake": False,
+        "sender": "Alex Chen",
+        "department": "Library Services",
+        "subject": "Library hours this weekend",
+        "body": "The library will be open from 9:00 AM to 5:00 PM this weekend. The opening hours are also posted at the library entrance."
+    },
+    {
+        "fake": False,
+        "sender": "Finley Rose",
+        "department": "IT Support",
+        "subject": "Scheduled computer room maintenance",
+        "body": "Computer room 2 will be unavailable on Wednesday morning while routine maintenance takes place. Other study rooms remain open."
+    },
+    {
+        "fake": False,
+        "sender": "Rowan Bell",
+        "department": "Sports Centre",
+        "subject": "Club registration dates",
+        "body": "Sports club registration opens next Monday. Details and session times are available on the centre noticeboard."
+    },
+    {
+        "fake": False,
+        "sender": "Kai Murphy",
+        "department": "Course Office",
+        "subject": "Group project meeting",
+        "body": "Your project group is scheduled to meet in room 14 on Friday at 1:30 PM. Contact your tutor if the time does not work."
     }
 ]
+
+def select_difficulty_email(difficulty):
+    """Choose clearer phishing examples on Easy and subtler ones on harder modes."""
+    obvious_chance = {
+        "Easy": 1.0,
+        "Normal": 0.65,
+        "Hard": 0.35,
+        "Extreme": 0.15
+    }
+    obvious_pool = [
+        email for email in EMAILS
+        if email["fake"] and email.get("obvious", False)
+    ]
+    subtle_pool = [
+        email for email in EMAILS
+        if email["fake"] and not email.get("obvious", False)
+    ]
+
+    if random.random() < 0.5:
+        if random.random() < obvious_chance[difficulty]:
+            return dict(random.choice(obvious_pool))
+        if subtle_pool:
+            return dict(random.choice(subtle_pool))
+
+    return dict(random.choice([email for email in EMAILS if not email["fake"]]))
+
 # Probabilities for random events that can happen between waves.
-EMAIL_EVENT_CHANCE = 0.3
+EMAIL_EVENT_CHANCE = 0.15
 TROJAN_EVENT_CHANCE = 0.2
+EMAIL_SCANNER_COST = 20
+THREAT_MONITOR_COST = 40
 # A quick repeated click on NEXT WAVE can trigger a bonus Trojan attack.
 NEXT_WAVE_TROJAN_PRESSES = 10
 NEXT_WAVE_PRESS_WINDOW_MS = 2000
 next_wave_press_count = 0
 next_wave_press_started = 0
+
+# Outlook SMTP settings. Set CYBER_DEFENDER_SMTP_PASSWORD locally or via an
+# environment variable; never place the account password in this source file.
+SMTP_SENDER = "cyber_defender_iot@outlook.com"
+SMTP_HOST = os.environ.get("CYBER_DEFENDER_SMTP_HOST", "smtp-mail.outlook.com")
+SMTP_PORT = int(os.environ.get("CYBER_DEFENDER_SMTP_PORT", "587"))
+
+
+def generate_security_key():
+    """Generate a short random key for an email-report notification."""
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(16))
+
+
+def get_email_recipients():
+    """Read a comma-separated recipient list, defaulting to the Outlook account."""
+    recipients = os.environ.get("CYBER_DEFENDER_SMTP_RECIPIENTS", "")
+    if recipients:
+        return [address.strip() for address in recipients.split(",") if address.strip()]
+    return [SMTP_SENDER]
+
+
+def send_security_report_email(report_type, security_key):
+    """Send an SMTP notification without blocking the Pygame main loop."""
+    password = os.environ.get("CYBER_DEFENDER_SMTP_PASSWORD")
+    if not password:
+        show_notice("SMTP password not configured")
+        return False
+
+    recipient = secrets.choice(get_email_recipients())
+    message = EmailMessage()
+    message["From"] = SMTP_SENDER
+    message["To"] = recipient
+    message["Subject"] = "Cyber Defender security report"
+    message.set_content(
+        "Cyber Defender security report\n\n"
+        f"Report type: {report_type}\n"
+        f"Security key: {security_key}\n\n"
+        "This notification was generated by the game."
+    )
+
+    def deliver():
+        try:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(SMTP_SENDER, password)
+                smtp.send_message(message)
+            show_notice(f"Email sent to {recipient}")
+        except (smtplib.SMTPException, OSError) as error:
+            show_notice(f"Email could not be sent: {error}")
+
+    threading.Thread(target=deliver, daemon=True).start()
+    show_notice(f"Security key generated: {security_key}")
+    return True
+
+DAILY_ACTIVITY_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "daily_email_activity.json"
+)
+DAILY_ACTIVITY = {
+    "date": datetime.now().strftime("%Y-%m-%d"),
+    "correct_reports": 0,
+    "incorrect_reports": 0,
+    "legitimate_emails_opened": 0,
+    "phishing_emails_opened": 0,
+    "emails_ignored": 0
+}
+
+
+def save_daily_activity():
+    """Persist today's email activity in case the game restarts."""
+    try:
+        with open(DAILY_ACTIVITY_FILE, "w", encoding="utf-8") as file:
+            json.dump(DAILY_ACTIVITY, file, indent=2)
+    except OSError as error:
+        show_notice(f"Could not save daily email activity: {error}")
+
+
+def load_daily_activity():
+    """Load activity only when it belongs to the current local date."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    if not os.path.exists(DAILY_ACTIVITY_FILE):
+        save_daily_activity()
+        return
+    try:
+        with open(DAILY_ACTIVITY_FILE, "r", encoding="utf-8") as file:
+            saved = json.load(file)
+        if not isinstance(saved, dict) or saved.get("date") != today:
+            DAILY_ACTIVITY["date"] = today
+            for key in (
+                "correct_reports",
+                "incorrect_reports",
+                "legitimate_emails_opened",
+                "phishing_emails_opened",
+                "emails_ignored"
+            ):
+                DAILY_ACTIVITY[key] = 0
+            save_daily_activity()
+            return
+        for key in (
+            "correct_reports",
+            "incorrect_reports",
+            "legitimate_emails_opened",
+            "phishing_emails_opened",
+            "emails_ignored"
+        ):
+            value = saved.get(key, 0)
+            if isinstance(value, int) and value >= 0:
+                DAILY_ACTIVITY[key] = value
+    except (OSError, json.JSONDecodeError):
+        show_notice("Could not read daily email activity")
+
+
+def record_email_activity(activity):
+    """Increment and save one email activity counter."""
+    if DAILY_ACTIVITY["date"] != datetime.now().strftime("%Y-%m-%d"):
+        reset_daily_activity()
+    DAILY_ACTIVITY[activity] += 1
+    save_daily_activity()
+
+
+def reset_daily_activity():
+    """Start a fresh set of counters for the current local date."""
+    DAILY_ACTIVITY["date"] = datetime.now().strftime("%Y-%m-%d")
+    for key in (
+        "correct_reports",
+        "incorrect_reports",
+        "legitimate_emails_opened",
+        "phishing_emails_opened",
+        "emails_ignored"
+    ):
+        DAILY_ACTIVITY[key] = 0
+    save_daily_activity()
+
+
+def send_daily_activity_summary():
+    """Send the 5 PM email summary and reset counters for the next day."""
+    password = os.environ.get("CYBER_DEFENDER_SMTP_PASSWORD")
+    if not password:
+        show_notice("Daily email summary could not send: SMTP password not configured")
+        return False
+
+    recipient = secrets.choice(get_email_recipients())
+    message = EmailMessage()
+    message["From"] = SMTP_SENDER
+    message["To"] = recipient
+    message["Subject"] = "Cyber Defender daily email activity"
+    message.set_content(
+        "Cyber Defender daily email activity\n\n"
+        f"Date: {DAILY_ACTIVITY['date']}\n"
+        f"Correct phishing reports: {DAILY_ACTIVITY['correct_reports']}\n"
+        f"Incorrect legitimate reports: {DAILY_ACTIVITY['incorrect_reports']}\n"
+        f"Legitimate emails opened: {DAILY_ACTIVITY['legitimate_emails_opened']}\n"
+        f"Phishing emails opened: {DAILY_ACTIVITY['phishing_emails_opened']}\n"
+        f"Emails ignored: {DAILY_ACTIVITY['emails_ignored']}\n"
+    )
+
+    def deliver():
+        try:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(SMTP_SENDER, password)
+                smtp.send_message(message)
+            show_notice(f"Daily email summary sent to {recipient}")
+        except (smtplib.SMTPException, OSError) as error:
+            show_notice(f"Daily email summary could not be sent: {error}")
+
+    threading.Thread(target=deliver, daemon=True).start()
+    return True
 
 # Files and data used for scores and long-term upgrades.
 LEADERBOARD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leaderboard.json")
@@ -172,37 +558,13 @@ PROGRESSION_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "progression.json"
 )
-# Definitions for upgrades that carry over to future runs.
-PERSISTENT_UPGRADES = {
-    "extra_recoveries": {
-        "name": "RECOVERY CACHE",
-        "description": "+1 recovery at the start of each run",
-        "cost": 50,
-        "max_level": 3
-    },
-    "starting_funding": {
-        "name": "FUNDING RESERVE",
-        "description": "+£25 starting funding per level",
-        "cost": 40,
-        "max_level": 5
-    },
-    "starting_protection": {
-        "name": "NETWORK BASELINE",
-        "description": "+5 protection on every device per level",
-        "cost": 60,
-        "max_level": 5
-    }
-}
 PROGRESSION = {
-    "credits": 0,
-    "extra_recoveries": 0,
-    "starting_funding": 0,
-    "starting_protection": 0
+    "colour_blind": False
 }
 
 
 def load_progression():
-    """Load saved credits and persistent upgrade levels from disk."""
+    """Load saved display preferences from disk."""
     if not os.path.exists(PROGRESSION_FILE):
         return
     try:
@@ -211,21 +573,16 @@ def load_progression():
         if not isinstance(saved, dict):
             show_notice("Saved progression has an invalid format")
             return
-        if isinstance(saved.get("credits"), int):
-            PROGRESSION["credits"] = max(0, saved["credits"])
-        for upgrade_id, upgrade in PERSISTENT_UPGRADES.items():
-            level = saved.get(upgrade_id, 0)
-            if isinstance(level, int):
-                PROGRESSION[upgrade_id] = max(
-                    0,
-                    min(upgrade["max_level"], level)
-                )
+        global COLOUR_BLIND_ENABLED
+        if isinstance(saved.get("colour_blind"), bool):
+            COLOUR_BLIND_ENABLED = saved["colour_blind"]
+            apply_colour_blind_palette()
     except (OSError, json.JSONDecodeError):
         show_notice("Could not read saved progression")
 
 
 def save_progression():
-    """Write the player's persistent upgrade progress to disk."""
+    """Write saved display preferences to disk."""
     try:
         with open(PROGRESSION_FILE, "w", encoding="utf-8") as file:
             json.dump(PROGRESSION, file, indent=2)
@@ -242,27 +599,21 @@ CIRCUITS = [
 
 
 def create_game(selected_difficulty):
-    """Create fresh run state, including bonuses from persistent upgrades."""
+    """Create fresh run state."""
     settings = DIFFICULTY_SETTINGS[selected_difficulty]
-    starting_funding = settings["funding"] + (
-        PROGRESSION["starting_funding"] * 25
-    )
-    baseline_protection = PROGRESSION["starting_protection"] * 5
     return {
         "difficulty": selected_difficulty,
-        "funding": starting_funding,
+        "funding": settings["funding"],
         "wave": 1,
-        "recoveries": 4 + PROGRESSION["extra_recoveries"],
+        "recoveries": 4,
         "game_over": False,
-        "run_reward_claimed": False,
-        "run_credits_earned": 0,
         "tutorial_protection_bought": False,
         "tutorial_complete": False,
         "devices": {
-            "PC": {"infection": 5, "protection": baseline_protection, "antivirus": False, "password": False},
-            "Laptop": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False},
-            "Phone": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False},
-            "Printer": {"infection": 0, "protection": baseline_protection, "antivirus": False, "password": False}
+            "PC": {"infection": 5, "protection": 0, "antivirus": False, "password": False},
+            "Laptop": {"infection": 0, "protection": 0, "antivirus": False, "password": False},
+            "Phone": {"infection": 0, "protection": 0, "antivirus": False, "password": False},
+            "Printer": {"infection": 0, "protection": 0, "antivirus": False, "password": False}
         },
         "infrastructure": {
             "Router": {"infection": 0, "protection": 0},
@@ -274,7 +625,10 @@ def create_game(selected_difficulty):
         "backup_used": False,
         "emergency_restart_used": False,
         "restart_protection": 0,
-        "pending_email": None
+        "pending_email": None,
+        "email_scanner_used": False,
+        "email_scanner_result": None,
+        "threat_monitor": False
     }
 
 
@@ -417,6 +771,43 @@ def malware_attack():
         for name in infection_before
     ):
         play_sound("infection_tick")
+
+
+def get_threat_monitor_warning(game_state):
+    """Predict the next infection target using the current network state."""
+    devices = game_state["devices"]
+    infected_devices = [
+        name for name, device in devices.items()
+        if 0 < device["infection"] < 100
+    ]
+    if infected_devices:
+        names = ", ".join(infected_devices[:2])
+        more_count = len(infected_devices) - 2
+        if more_count > 0:
+            names += f", and {more_count} more"
+        return f"Monitor warning: active infection on {names} will grow next wave."
+
+    if all(device["infection"] >= 100 for device in devices.values()):
+        infrastructure = game_state["infrastructure"]
+        for name in ("Router", "Switch", "Network"):
+            if infrastructure[name]["infection"] < 100:
+                return f"Monitor warning: {name} infection will grow next wave."
+        return "Monitor warning: database infection will grow next wave."
+
+    settings = DIFFICULTY_SETTINGS[game_state["difficulty"]]
+    infection_chances = []
+    for name, device in devices.items():
+        if device["infection"] == 0:
+            chance = settings["infection_chance"]
+            chance -= device["protection"] // 10
+            if device["password"]:
+                chance -= 3
+            infection_chances.append((name, max(3, chance)))
+    name, chance = max(infection_chances, key=lambda item: item[1])
+    return (
+        f"Monitor warning: {name} has up to a {chance}% chance "
+        "of infection next wave."
+    )
 
 
 def trigger_trojan():
@@ -797,6 +1188,8 @@ def show_notice(message, seconds=2.0):
 # Restore saved data before the menus are displayed.
 load_scores()
 load_progression()
+load_daily_activity()
+DAILY_SUMMARY_SENT_DATE = None
 
 # Host the local leaderboard so other players on the network can submit scores.
 LEADERBOARD_SERVER = None
@@ -973,17 +1366,28 @@ def draw_settings():
     )
 
     add_button(
+        "COLOUR BLIND MODE: " + ("ON" if COLOUR_BLIND_ENABLED else "OFF"),
+        (center_x - 260, 365, 520, 56),
+        "colour_blind_toggle",
+        CYAN if COLOUR_BLIND_ENABLED else GREY
+    )
+    draw_text(
+        "Uses a high-contrast red-green-friendly colour palette.",
+        SMALL, GREY, center_x, 429, center=True
+    )
+
+    add_button(
         "EXIT FULLSCREEN" if fullscreen else "ENTER FULLSCREEN",
-        (center_x - 260, 385, 520, 56),
+        (center_x - 260, 445, 520, 56),
         "fullscreen", ORANGE
     )
     draw_text(
         "F11 also toggles fullscreen.",
-        SMALL, GREY, center_x, 455, center=True
+        SMALL, GREY, center_x, 510, center=True
     )
     add_button(
         "BACK TO GAME" if settings_return_screen == "game" else "BACK TO HOME",
-        (center_x - 170, 490, 340, 54),
+        (center_x - 170, 530, 340, 54),
         "settings_back", WHITE
     )
 
@@ -1008,46 +1412,6 @@ def draw_pause():
     draw_sound_button()
 
 
-def draw_progression():
-    """Show and let players purchase upgrades that persist between runs."""
-    draw_header(
-        "PERSISTENT LAB",
-        f"UPGRADE CREDITS: {PROGRESSION['credits']}  |  EARNED BY SURVIVING WAVES"
-    )
-    panel_height = 360
-    draw_panel(
-        (screen.get_width() // 2 - 410, 145, 820, panel_height),
-        ORANGE
-    )
-    for index, (upgrade_id, upgrade) in enumerate(PERSISTENT_UPGRADES.items()):
-        level = PROGRESSION[upgrade_id]
-        cost = upgrade["cost"] * (level + 1)
-        y = 175 + index * 95
-        draw_text(upgrade["name"], SMALL, CYAN, screen.get_width() // 2 - 375, y)
-        draw_text(
-            upgrade["description"],
-            SMALL, WHITE, screen.get_width() // 2 - 375, y + 28
-        )
-        status = (
-            f"MAX LEVEL {level}"
-            if level >= upgrade["max_level"]
-            else f"LV {level}/{upgrade['max_level']}  |  {cost} C"
-        )
-        add_button(
-            status,
-            (screen.get_width() // 2 + 120, y - 2, 245, 56),
-            "buy_persistent_" + upgrade_id,
-            GREY if level >= upgrade["max_level"] else GREEN,
-            SMALL
-        )
-    add_button(
-        "BACK",
-        (screen.get_width() // 2 - 150, 535, 300, 52),
-        "progression_back", WHITE
-    )
-    draw_sound_button()
- 
- 
 # ---------------------------------
 # DIFFICULTY SELECT
 # ---------------------------------
@@ -1145,10 +1509,9 @@ def draw_score_entry():
     """Show the game-over summary and controls for saving a leaderboard name."""
     compact = screen.get_height() < 560
     wave_label = "WAVE" if final_score == 1 else "WAVES"
-    credits_earned = game["run_credits_earned"] if game else 0
     draw_header(
         "GAME OVER",
-        f"YOU SURVIVED {final_score} {wave_label}  |  +{credits_earned} CREDITS"
+        f"YOU SURVIVED {final_score} {wave_label}"
     )
 
     panel_width = min(700, screen.get_width() - 40)
@@ -1233,8 +1596,48 @@ def draw_email():
 
     toolbar = pygame.Rect(card.x + 2, card.y + 2, card.width - 4, 42)
     pygame.draw.rect(screen, (20, 34, 40), toolbar, border_radius=7)
-    draw_text("MAILBOX  /  INBOX", SMALL, CYAN, toolbar.x + 16, toolbar.y + 10)
-    draw_text("1 NEW MESSAGE", SMALL, GREEN, toolbar.right - 190, toolbar.y + 10)
+    inbox_label = "MAILBOX  /  INBOX"
+    inbox_image = SMALL.render(inbox_label, True, CYAN)
+    screen.blit(inbox_image, (toolbar.x + 16, toolbar.y + 10))
+    scanner_result = game.get("email_scanner_result")
+    difficulty_hint = ""
+    if game and game["difficulty"] == "Easy":
+        difficulty_hint = "EASY HINT: LOOK FOR URGENCY / UNUSUAL REQUESTS"
+    elif game and game["difficulty"] == "Normal":
+        difficulty_hint = "CHECK SENDER, URGENCY, AND REQUEST"
+    hint_label = scanner_result or difficulty_hint or "1 NEW MESSAGE"
+    hint_color = (
+        ORANGE if email["fake"] else CYAN
+    ) if scanner_result else ORANGE if difficulty_hint else GREEN
+    original_hint_label = hint_label
+    available_hint_width = max(
+        0,
+        toolbar.width - inbox_image.get_width() - 48
+    )
+    hint_font_size = SMALL.get_height()
+    hint_font = SMALL
+    while (
+        hint_font.size(hint_label)[0] > available_hint_width
+        and hint_font_size > 12
+    ):
+        hint_font_size -= 1
+        hint_font = pygame.font.SysFont("consolas", hint_font_size)
+    if hint_font.size(hint_label)[0] > available_hint_width:
+        while (
+            hint_font.size(hint_label + "...")[0] > available_hint_width
+            and hint_label
+        ):
+            hint_label = hint_label[:-1]
+    if hint_label:
+        hint_text = (
+            hint_label if hint_label == original_hint_label
+            else hint_label.rstrip() + "..."
+        )
+        hint_image = hint_font.render(hint_text, True, hint_color)
+        screen.blit(
+            hint_image,
+            (toolbar.right - hint_image.get_width() - 12, toolbar.y + 10)
+        )
 
     content_x = card.x + 24
     content_right = card.right - 24
@@ -1297,10 +1700,23 @@ def draw_email():
             body_panel.x + 18, body_panel.y + 16 + index * 26
         )
 
-    button_width = min(220, (screen.get_width() - 96) // 3)
+    scanner_label = (
+        "SCANNER USED"
+        if game.get("email_scanner_used")
+        else f"SCAN | £{EMAIL_SCANNER_COST}"
+    )
+    scanner_color = (
+        GREY
+        if game.get("email_scanner_used")
+        or game["funding"] < EMAIL_SCANNER_COST
+        else CYAN
+    )
+    button_count = 4
+    button_width = min(220, (screen.get_width() - 96) // button_count)
     button_gap = 12
     button_x = (
-        screen.get_width() - (button_width * 3 + button_gap * 2)
+        screen.get_width()
+        - (button_width * button_count + button_gap * (button_count - 1))
     ) // 2
     button_height = 52 if compact else 58
     button_y = screen.get_height() - button_height - 36
@@ -1309,6 +1725,7 @@ def draw_email():
         SMALL, GREY, screen.get_width() // 2, button_y - 22, center=True
     )
     buttons = [
+        (scanner_label, "email_scan", scanner_color),
         ("OPEN EMAIL", "email_open", ORANGE),
         ("IGNORE", "email_ignore", WHITE),
         ("REPORT EMAIL", "email_report", GREEN)
@@ -1347,10 +1764,12 @@ def draw_how():
         "7. Green is low, orange is a warning, pink is high risk.",
         "8. Report suspicious emails; open legitimate ones.",
         "9. Antivirus can block Trojans and slow infection.",
-        "10. Click NEXT WAVE 10 times quickly to trigger a Trojan."
+        "10. Click NEXT WAVE 10 times quickly to trigger a Trojan.",
+        "11. Email scanner costs £20 and can scan once per run.",
+        "12. Buy a threat monitor to preview next-wave infection risks."
     ]
  
-    line_spacing = 34 if len(lines) > 6 else 55
+    line_spacing = 31 if len(lines) > 6 else 55
     start_y = 175 if len(lines) > 6 else 205
     for i, line in enumerate(lines):
         draw_text(
@@ -1513,6 +1932,9 @@ def get_game_hint():
             f"{name} is at 100% risk. RECOVERY is empty; check upgrades and defenses.",
             PINK
         )
+
+    if game.get("threat_monitor"):
+        return get_threat_monitor_warning(game), ORANGE
 
     name, item = max(assets, key=lambda asset: asset[1]["infection"])
     risk = item["infection"]
@@ -1842,6 +2264,18 @@ def draw_upgrades():
         (470, 505, 300, 52),
         "game", GREEN
     )
+    monitor_label = (
+        "THREAT MONITOR ACTIVE"
+        if game and game["threat_monitor"]
+        else f"THREAT MONITOR | £{THREAT_MONITOR_COST}"
+    )
+    add_button(
+        monitor_label,
+        (790, 505, 260, 52),
+        "buy_threat_monitor",
+        GREY if game and game["threat_monitor"] else ORANGE,
+        SMALL
+    )
     draw_sound_button()
 
 
@@ -2056,15 +2490,15 @@ def change_lb(direction):
 def handle_action(action):
     """Apply a button action by changing game data or switching screens."""
     global screen_name, difficulty, game, selected_device, game_over
-    global DATABASE_STATIC_ENABLED
+    global DATABASE_STATIC_ENABLED, COLOUR_BLIND_ENABLED
     global leaderboard_difficulty, player_name, final_score
     global score_entry_message, notice_timer
     global next_wave_press_count, next_wave_press_started
-    global fullscreen, display_surface, running, progression_return_screen
+    global fullscreen, display_surface, running
     global settings_return_screen
 
     modal_actions = (
-        "email_open", "email_ignore", "email_report"
+        "email_open", "email_ignore", "email_report", "email_scan"
     )
     if action != "attack" and action not in modal_actions:
         next_wave_press_count = 0
@@ -2082,6 +2516,52 @@ def handle_action(action):
             if DATABASE_STATIC_ENABLED
             else "Database static disabled"
         )
+        return
+    if action == "colour_blind_toggle":
+        COLOUR_BLIND_ENABLED = not COLOUR_BLIND_ENABLED
+        PROGRESSION["colour_blind"] = COLOUR_BLIND_ENABLED
+        apply_colour_blind_palette()
+        save_progression()
+        show_notice(
+            "Colour blind palette enabled"
+            if COLOUR_BLIND_ENABLED
+            else "Standard palette restored"
+        )
+        play_sound("menu_select")
+        return
+    if action == "email_scan":
+        if not game or not game["pending_email"]:
+            show_notice("There is no email to scan")
+        elif game["email_scanner_used"]:
+            show_notice("Email scanner already used this run")
+        elif game["funding"] < EMAIL_SCANNER_COST:
+            show_notice(f"Need £{EMAIL_SCANNER_COST} to scan this email")
+        else:
+            game["funding"] -= EMAIL_SCANNER_COST
+            game["email_scanner_used"] = True
+            if game["pending_email"]["fake"]:
+                game["email_scanner_result"] = (
+                    "SCANNER ALERT: Requests sensitive account or personal data."
+                )
+            else:
+                game["email_scanner_result"] = (
+                    "SCANNER: No request for sensitive information detected."
+                )
+            play_sound("upgrade")
+            show_notice("Email scan complete")
+        return
+    if action == "buy_threat_monitor":
+        if not game:
+            show_notice("Start a game before buying the threat monitor")
+        elif game["threat_monitor"]:
+            show_notice("Threat monitor is already active")
+        elif game["funding"] < THREAT_MONITOR_COST:
+            show_notice(f"Need £{THREAT_MONITOR_COST} for the threat monitor")
+        else:
+            game["funding"] -= THREAT_MONITOR_COST
+            game["threat_monitor"] = True
+            play_sound("upgrade")
+            show_notice("Threat monitor activated for this run")
         return
 
     # Save the finished run's score, then move to the leaderboard.
@@ -2117,34 +2597,6 @@ def handle_action(action):
     elif action == "resume":
         screen_name = "game"
         play_sound("back")
-
-    elif action == "progression":
-        progression_return_screen = (
-            "pause" if screen_name == "pause" else "menu"
-        )
-        screen_name = "progression"
-        play_sound("menu_select")
-
-    elif action == "progression_back":
-        screen_name = progression_return_screen
-
-    elif action.startswith("buy_persistent_"):
-        # Spend long-term credits and save the new upgrade level.
-        upgrade_id = action[len("buy_persistent_"):]
-        upgrade = PERSISTENT_UPGRADES.get(upgrade_id)
-        if upgrade is not None:
-            level = PROGRESSION[upgrade_id]
-            cost = upgrade["cost"] * (level + 1)
-            if level >= upgrade["max_level"]:
-                show_notice("Upgrade is already at maximum level")
-            elif PROGRESSION["credits"] < cost:
-                show_notice(f"Not enough upgrade credits: {cost} needed")
-            else:
-                PROGRESSION["credits"] -= cost
-                PROGRESSION[upgrade_id] += 1
-                save_progression()
-                play_sound("upgrade")
-                show_notice(f"{upgrade['name']} upgraded to level {level + 1}")
 
     elif action == "difficulty":
         screen_name = "difficulty"
@@ -2219,15 +2671,34 @@ def handle_action(action):
         if game and game["pending_email"]:
             email = game["pending_email"]
             if action == "email_report":
+                security_key = generate_security_key()
+                report_type = (
+                    "Correct phishing report"
+                    if email["fake"]
+                    else "Legitimate email incorrectly reported"
+                )
+                send_security_report_email(report_type, security_key)
                 if email["fake"]:
-                    game["recoveries"] += 1
+                    record_email_activity("correct_reports")
+                    reward = random.choice(("recovery", "funding"))
+                    if reward == "recovery":
+                        game["recoveries"] += 1
+                        reward_message = "+1 recovery"
+                    else:
+                        funding_reward = random.randint(10, 25)
+                        game["funding"] += funding_reward
+                        reward_message = f"£{funding_reward} funding"
                     play_sound("phishing_success")
-                    show_notice("Correct! Suspicious email reported. +1 recovery")
+                    show_notice(
+                        f"Correct! Suspicious email reported. {reward_message}"
+                    )
                 else:
+                    record_email_activity("incorrect_reports")
                     play_sound("phishing_failure")
                     show_notice("This email was legitimate. No recovery earned.")
             elif action == "email_open":
                 if email["fake"]:
+                    record_email_activity("phishing_emails_opened")
                     name = random.choice(list(game["devices"]))
                     device = game["devices"][name]
                     infection_before = device["infection"]
@@ -2239,13 +2710,35 @@ def handle_action(action):
                         f"Phishing email! {name} infection +{actual_increase}%"
                     )
                 else:
-                    game["funding"] += 10
+                    record_email_activity("legitimate_emails_opened")
+                    security_key = generate_security_key()
+                    send_security_report_email(
+                        "Legitimate email opened",
+                        security_key
+                    )
+                    reward = random.choice(("recovery", "funding"))
+                    if reward == "recovery":
+                        game["recoveries"] += 1
+                        reward_message = "+1 recovery"
+                    else:
+                        funding_reward = random.randint(10, 25)
+                        game["funding"] += funding_reward
+                        reward_message = f"£{funding_reward} funding"
                     play_sound("phishing_success")
-                    show_notice("Legitimate email opened. +£10 funding")
+                    show_notice(
+                        f"Legitimate email opened. {reward_message}"
+                    )
             else:
+                record_email_activity("emails_ignored")
+                security_key = generate_security_key()
+                send_security_report_email(
+                    "Email ignored",
+                    security_key
+                )
                 show_notice("Email ignored. No change.")
 
             game["pending_email"] = None
+            game["email_scanner_result"] = None
             screen_name = "game"
             if next_wave_press_count:
                 next_wave_press_started = pygame.time.get_ticks()
@@ -2323,16 +2816,6 @@ def handle_action(action):
                     game["game_over"] = True
                     game_over = True
                     final_score = max(0, game["wave"] - 1)
-                    if not game["run_reward_claimed"]:
-                        difficulty_multiplier = DIFFICULTIES.index(
-                            game["difficulty"]
-                        ) + 1
-                        game["run_credits_earned"] = (
-                            final_score * difficulty_multiplier
-                        )
-                        PROGRESSION["credits"] += game["run_credits_earned"]
-                        game["run_reward_claimed"] = True
-                        save_progression()
                     player_name = ""
                     score_entry_message = ""
                     screen_name = "score_entry"
@@ -2344,7 +2827,10 @@ def handle_action(action):
                 if event_roll < TROJAN_EVENT_CHANCE:
                     trigger_trojan()
                 elif event_roll < TROJAN_EVENT_CHANCE + EMAIL_EVENT_CHANCE:
-                    game["pending_email"] = random.choice(EMAILS)
+                    game["pending_email"] = select_difficulty_email(
+                        game["difficulty"]
+                    )
+                    game["email_scanner_result"] = None
                     screen_name = "email"
                     notice_timer = 0
  
@@ -2390,6 +2876,18 @@ arcade_audio.start_music()
 play_sound("boot")
  
 while running:
+    now = datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    if DAILY_ACTIVITY["date"] != today:
+        reset_daily_activity()
+    if (
+        now.hour >= 17
+        and DAILY_SUMMARY_SENT_DATE != today
+        and send_daily_activity_summary()
+    ):
+        DAILY_SUMMARY_SENT_DATE = today
+        reset_daily_activity()
+
     database_infection = (
         game["database"]["infection"]
         if (
@@ -2415,8 +2913,6 @@ while running:
     elif screen_name == "pause":
         draw_pause()
 
-    elif screen_name == "progression":
-        draw_progression()
 
     elif screen_name == "difficulty":
         draw_difficulty()
@@ -2508,8 +3004,6 @@ while running:
                     handle_action("pause")
                 elif screen_name == "pause":
                     handle_action("resume")
-                elif screen_name == "progression":
-                    handle_action("progression_back")
                 elif screen_name == "device_upgrades":
                     handle_action("upgrades")
                 elif screen_name == "network_upgrades":
