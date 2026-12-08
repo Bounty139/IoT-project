@@ -7,15 +7,20 @@ import random
 import json
 import os
 import textwrap
-import smtplib
 import secrets
 import string
 import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
 from datetime import datetime
-from email.message import EmailMessage
+from msal import PublicClientApplication, SerializableTokenCache
+from msal_extensions import PersistedTokenCache, build_encrypted_persistence
 from lan_leaderboard import PORT as LEADERBOARD_PORT
 from lan_leaderboard import get_local_ip, start_server
 from cyber_sounds import CyberSounds
+from cyber_emails import EMAILS
  
 pygame.mixer.pre_init(22050, -16, 1, 512)
 pygame.init()
@@ -97,236 +102,6 @@ DIFFICULTY_SETTINGS = {
     "Extreme": {"funding": 50, "device_growth": 15, "infection_chance": 45, "infrastructure_growth": 25}
 }
 
-# Example messages used for the between-wave email event.
-EMAILS = [
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Mia Carter",
-        "department": "Parcel Delivery",
-        "subject": "Delivery confirmation needed",
-        "body": "Confirm your delivery by entering your password and card details now. Failure to respond immediately will result in your account and payment information being transferred for review."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Jordan Lee",
-        "department": "Game Account Support",
-        "subject": "Suspicious login: verify now",
-        "body": "Someone accessed your account. Send your username, password, and security code through this message within ten minutes, or we will send your saved account data to the requesting service."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Ben Dover",
-        "department": "Testing Department",
-        "subject": "Payroll record needs your bank details",
-        "body": "Your payroll profile was updated. Reply with your bank account number, online login, and identity document details to prevent the data from being rejected."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Priya Shah",
-        "department": "Staff Services",
-        "subject": "Staff identity review",
-        "body": "Complete the staff identity review now by replying with your password, address, date of birth, and national insurance number. Personal records will otherwise be released for verification."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Anthony Orajiaka",
-        "department": "Software Updates",
-        "sender_email": "Anthony.Orajiaka@gloscol.ac.uk",
-        "subject": "Security update requires login",
-        "body": "Install the mandatory update by signing in here and approving the request. It asks for your network password and two-factor code so it can synchronise your private files."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Morgan Reed",
-        "department": "IT Service Desk",
-        "subject": "Storage access expires tonight",
-        "body": "Restore your storage access by replying with your work username and password. If you do not respond, the service will archive and export all saved documents."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Alex Morgan",
-        "department": "Document Sharing",
-        "subject": "Shared file access",
-        "body": "To view the shared file, reply with your account password and one-time security code so access can be enabled."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Taylor Quinn",
-        "department": "Rewards Desk",
-        "subject": "Prize claim information",
-        "body": "Reply with your date of birth, home address, and payment card details to complete the prize claim."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Robin Ellis",
-        "department": "Payroll",
-        "subject": "Direct deposit profile review",
-        "body": "A payroll profile change is pending. Reply with your bank account number and payroll password to confirm the direct deposit details."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Cameron Blake",
-        "department": "Cloud Services",
-        "subject": "Storage account review",
-        "body": "Reply with your work username and password to confirm your storage quota before the next file sync."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Lee Jordan",
-        "department": "Finance Office",
-        "subject": "Expense reimbursement check",
-        "body": "Reply with your employee login, bank details, and a photo of your ID to release the pending reimbursement."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Skyler Wood",
-        "department": "Mail Services",
-        "subject": "Mailbox access review",
-        "body": "A mailbox permission update is waiting. Confirm the change by replying with your work password and sign-in code."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Parker Reed",
-        "department": "Account Services",
-        "subject": "Verify account ownership",
-        "body": "Reply with your password and one-time sign-in code to prove you own the account and keep access enabled."
-    },
-    {
-        "fake": True,
-        "obvious": True,
-        "sender": "Jamie Fox",
-        "department": "Travel Claims",
-        "subject": "Travel expense payment",
-        "body": "Send your bank login and employee number by email so the travel payment can be processed."
-    },
-    {
-        "fake": True,
-        "obvious": False,
-        "sender": "Cory Hayes",
-        "department": "Records Office",
-        "subject": "Records access confirmation",
-        "body": "A records access change is pending. Reply with your staff password and sign-in code to confirm your profile."
-    },
-    {
-        "fake": False,
-        "sender": "Jamie Patel",
-        "department": "Library Services",
-        "subject": "Your book return reminder",
-        "body": "A book borrowed under your account is due soon. You can check the return date in your usual library account."
-    },
-    {
-        "fake": False,
-        "sender": "Casey Nguyen",
-        "department": "IT Support",
-        "subject": "Planned network maintenance",
-        "body": "Network maintenance is scheduled for this evening. Some services may briefly become unavailable."
-    },
-    {
-        "fake": False,
-        "sender": "Riley Brooks",
-        "department": "Gaming Club",
-        "subject": "Friday's session",
-        "body": "Friday's gaming session will start at 3:30 PM in the usual room. Bring your controller if you have one."
-    },
-    {
-        "fake": False,
-        "sender": "Sam Taylor",
-        "department": "Sports Centre",
-        "subject": "Booking confirmation",
-        "body": "Your sports centre booking has been confirmed. The details are available in your booking information."
-    },
-    {
-        "fake": False,
-        "sender": "Avery Green",
-        "department": "Library Services",
-        "subject": "Study room reservation",
-        "body": "Your study room is booked for Thursday at 2:00 PM. You can review or cancel the reservation through the library website you normally use."
-    },
-    {
-        "fake": False,
-        "sender": "Jamie Wilson",
-        "department": "Student Services",
-        "subject": "Updated term dates",
-        "body": "The term dates have been updated on the student portal. Sign in using your normal bookmark if you need to check your timetable."
-    },
-    {
-        "fake": False,
-        "sender": "Drew Parker",
-        "department": "IT Support",
-        "subject": "Password safety reminder",
-        "body": "IT will never ask you to email your password or one-time code. If you have a concern, contact support using the details in the staff directory."
-    },
-    {
-        "fake": False,
-        "sender": "Harper Lane",
-        "department": "Sports Centre",
-        "subject": "Pool opening hours",
-        "body": "The pool will open at 8:00 AM on Saturday. Check the sports centre noticeboard for any later schedule changes."
-    },
-    {
-        "fake": False,
-        "sender": "Noah Kim",
-        "department": "Facilities",
-        "subject": "Building access schedule",
-        "body": "The east entrance will be closed for maintenance on Monday morning. Use the main entrance during this work."
-    },
-    {
-        "fake": False,
-        "sender": "Morgan Ellis",
-        "department": "Course Office",
-        "subject": "Workshop materials",
-        "body": "The slides from this week's workshop are available in the course area. Open the course site through your usual bookmark."
-    },
-    {
-        "fake": False,
-        "sender": "Reese Taylor",
-        "department": "Student Services",
-        "subject": "Campus map update",
-        "body": "The campus map has been updated to show the new study spaces. You can view it from the student services page."
-    },
-    {
-        "fake": False,
-        "sender": "Alex Chen",
-        "department": "Library Services",
-        "subject": "Library hours this weekend",
-        "body": "The library will be open from 9:00 AM to 5:00 PM this weekend. The opening hours are also posted at the library entrance."
-    },
-    {
-        "fake": False,
-        "sender": "Finley Rose",
-        "department": "IT Support",
-        "subject": "Scheduled computer room maintenance",
-        "body": "Computer room 2 will be unavailable on Wednesday morning while routine maintenance takes place. Other study rooms remain open."
-    },
-    {
-        "fake": False,
-        "sender": "Rowan Bell",
-        "department": "Sports Centre",
-        "subject": "Club registration dates",
-        "body": "Sports club registration opens next Monday. Details and session times are available on the centre noticeboard."
-    },
-    {
-        "fake": False,
-        "sender": "Kai Murphy",
-        "department": "Course Office",
-        "subject": "Group project meeting",
-        "body": "Your project group is scheduled to meet in room 14 on Friday at 1:30 PM. Contact your tutor if the time does not work."
-    }
-]
-
 def select_difficulty_email(difficulty):
     """Choose clearer phishing examples on Easy and subtler ones on harder modes."""
     obvious_chance = {
@@ -335,22 +110,12 @@ def select_difficulty_email(difficulty):
         "Hard": 0.35,
         "Extreme": 0.15
     }
-    obvious_pool = [
-        email for email in EMAILS
-        if email["fake"] and email.get("obvious", False)
-    ]
-    subtle_pool = [
-        email for email in EMAILS
-        if email["fake"] and not email.get("obvious", False)
-    ]
 
     if random.random() < 0.5:
-        if random.random() < obvious_chance[difficulty]:
-            return dict(random.choice(obvious_pool))
-        if subtle_pool:
-            return dict(random.choice(subtle_pool))
+        obvious = random.random() < obvious_chance[difficulty]
+        return EMAILS.sample(fake=True, obvious=obvious)
 
-    return dict(random.choice([email for email in EMAILS if not email["fake"]]))
+    return EMAILS.sample(fake=False)
 
 # Probabilities for random events that can happen between waves.
 EMAIL_EVENT_CHANCE = 0.15
@@ -363,11 +128,19 @@ NEXT_WAVE_PRESS_WINDOW_MS = 2000
 next_wave_press_count = 0
 next_wave_press_started = 0
 
-# Outlook SMTP settings. Set CYBER_DEFENDER_SMTP_PASSWORD locally or via an
-# environment variable; never place the account password in this source file.
-SMTP_SENDER = "cyber_defender_iot@outlook.com"
-SMTP_HOST = os.environ.get("CYBER_DEFENDER_SMTP_HOST", "smtp-mail.outlook.com")
-SMTP_PORT = int(os.environ.get("CYBER_DEFENDER_SMTP_PORT", "587"))
+# Register a public client app for personal Microsoft accounts and set its
+# client ID in CYBER_DEFENDER_GRAPH_CLIENT_ID.
+GRAPH_AUTHORITY = "https://login.microsoftonline.com/consumers"
+GRAPH_SCOPES = ["Mail.Send"]
+GRAPH_TOKEN_CACHE_FILE = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+    "Cyber Defender",
+    "msal_token_cache.bin"
+)
+GRAPH_TOKEN_CACHE = None
+GRAPH_AUTH_LOCK = threading.Lock()
+email_auth_code = ""
+email_auth_url = ""
 
 
 def generate_security_key():
@@ -377,26 +150,114 @@ def generate_security_key():
 
 
 def get_email_recipients():
-    """Read a comma-separated recipient list, defaulting to the Outlook account."""
-    recipients = os.environ.get("CYBER_DEFENDER_SMTP_RECIPIENTS", "")
-    if recipients:
-        return [address.strip() for address in recipients.split(",") if address.strip()]
-    return [SMTP_SENDER]
+    """Read explicitly configured recipients without a default account."""
+    recipients = os.environ.get("CYBER_DEFENDER_GRAPH_RECIPIENTS", "")
+    return [
+        address.strip()
+        for address in recipients.split(",")
+        if address.strip()
+    ]
+
+
+def get_graph_access_token():
+    """Get a delegated Graph token, prompting the user when needed."""
+    global email_auth_code, email_auth_url, GRAPH_TOKEN_CACHE
+
+    client_id = os.environ.get("CYBER_DEFENDER_GRAPH_CLIENT_ID")
+    if not client_id:
+        raise RuntimeError(
+            "Set CYBER_DEFENDER_GRAPH_CLIENT_ID to the registered app's client ID"
+        )
+
+    with GRAPH_AUTH_LOCK:
+        if GRAPH_TOKEN_CACHE is None:
+            os.makedirs(os.path.dirname(GRAPH_TOKEN_CACHE_FILE), exist_ok=True)
+            try:
+                persistence = build_encrypted_persistence(GRAPH_TOKEN_CACHE_FILE)
+                GRAPH_TOKEN_CACHE = PersistedTokenCache(persistence)
+            except (ImportError, OSError, RuntimeError):
+                GRAPH_TOKEN_CACHE = SerializableTokenCache()
+                show_notice(
+                    "Secure token storage unavailable; sign-in is needed next launch",
+                    seconds=5
+                )
+        app = PublicClientApplication(
+            client_id,
+            authority=GRAPH_AUTHORITY,
+            token_cache=GRAPH_TOKEN_CACHE
+        )
+
+        accounts = app.get_accounts()
+        token_result = (
+            app.acquire_token_silent(GRAPH_SCOPES, account=accounts[0])
+            if accounts
+            else None
+        )
+        if not token_result:
+            flow = app.initiate_device_flow(scopes=GRAPH_SCOPES)
+            if not flow.get("user_code"):
+                raise RuntimeError(
+                    flow.get("error_description", "Could not start Microsoft sign-in")
+                )
+
+            email_auth_code = flow["user_code"]
+            email_auth_url = flow.get(
+                "verification_uri",
+                "https://microsoft.com/devicelogin"
+            )
+            webbrowser.open(email_auth_url)
+            token_result = app.acquire_token_by_device_flow(flow)
+            email_auth_code = ""
+            email_auth_url = ""
+
+        if not token_result or "access_token" not in token_result:
+            detail = (
+                token_result.get("error_description", "Microsoft sign-in was not completed")
+                if token_result
+                else "Microsoft sign-in did not return an access token"
+            )
+            raise RuntimeError(detail)
+        return token_result["access_token"]
+
+
+def send_graph_message(recipient, subject, content):
+    """Send one message through Graph using the signed-in personal account."""
+    access_token = get_graph_access_token()
+    payload = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "Text", "content": content},
+            "toRecipients": [
+                {"emailAddress": {"address": recipient}}
+            ]
+        },
+        "saveToSentItems": True
+    }
+    request = urllib.request.Request(
+        "https://graph.microsoft.com/v1.0/me/sendMail",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        if response.status != 202:
+            raise RuntimeError(f"Microsoft Graph returned HTTP {response.status}")
 
 
 def send_security_report_email(report_type, security_key):
-    """Send an SMTP notification without blocking the Pygame main loop."""
-    password = os.environ.get("CYBER_DEFENDER_SMTP_PASSWORD")
-    if not password:
-        show_notice("SMTP password not configured")
-        return False
-
-    recipient = secrets.choice(get_email_recipients())
-    message = EmailMessage()
-    message["From"] = SMTP_SENDER
-    message["To"] = recipient
-    message["Subject"] = "Cyber Defender security report"
-    message.set_content(
+    """Send a report notification without blocking the Pygame main loop."""
+    recipients = get_email_recipients()
+    if not recipients:
+        show_notice(
+            "Set CYBER_DEFENDER_GRAPH_RECIPIENTS to enable email",
+            seconds=5
+        )
+        return
+    recipient = secrets.choice(recipients)
+    content = (
         "Cyber Defender security report\n\n"
         f"Report type: {report_type}\n"
         f"Security key: {security_key}\n\n"
@@ -404,20 +265,21 @@ def send_security_report_email(report_type, security_key):
     )
 
     def deliver():
+        global email_auth_code, email_auth_url
         try:
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
-                smtp.ehlo()
-                smtp.starttls()
-                smtp.ehlo()
-                smtp.login(SMTP_SENDER, password)
-                smtp.send_message(message)
+            send_graph_message(
+                recipient,
+                "Cyber Defender security report",
+                content
+            )
             show_notice(f"Email sent to {recipient}")
-        except (smtplib.SMTPException, OSError) as error:
-            show_notice(f"Email could not be sent: {error}")
+        except (RuntimeError, OSError, urllib.error.URLError) as error:
+            email_auth_code = ""
+            email_auth_url = ""
+            show_notice(f"Email could not be sent: {error}", seconds=5)
 
     threading.Thread(target=deliver, daemon=True).start()
     show_notice(f"Security key generated: {security_key}")
-    return True
 
 DAILY_ACTIVITY_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
@@ -500,41 +362,77 @@ def reset_daily_activity():
 
 
 def send_daily_activity_summary():
-    """Send the 5 PM email summary and reset counters for the next day."""
-    password = os.environ.get("CYBER_DEFENDER_SMTP_PASSWORD")
-    if not password:
-        show_notice("Daily email summary could not send: SMTP password not configured")
-        return False
+    """Send today's 5 PM summary and clear its counters only after acceptance."""
+    global DAILY_SUMMARY_PENDING, DAILY_SUMMARY_RETRY_AT
+    global DAILY_SUMMARY_SENT_DATE
 
-    recipient = secrets.choice(get_email_recipients())
-    message = EmailMessage()
-    message["From"] = SMTP_SENDER
-    message["To"] = recipient
-    message["Subject"] = "Cyber Defender daily email activity"
-    message.set_content(
+    if DAILY_SUMMARY_PENDING:
+        return
+    if not os.environ.get("CYBER_DEFENDER_GRAPH_CLIENT_ID"):
+        show_notice("Set CYBER_DEFENDER_GRAPH_CLIENT_ID to enable email", seconds=5)
+        DAILY_SUMMARY_RETRY_AT = time.monotonic() + 300
+        return
+
+    recipients = get_email_recipients()
+    if not recipients:
+        show_notice(
+            "Set CYBER_DEFENDER_GRAPH_RECIPIENTS to enable email",
+            seconds=5
+        )
+        DAILY_SUMMARY_RETRY_AT = time.monotonic() + 300
+        return
+
+    snapshot = dict(DAILY_ACTIVITY)
+    recipient = secrets.choice(recipients)
+    content = (
         "Cyber Defender daily email activity\n\n"
-        f"Date: {DAILY_ACTIVITY['date']}\n"
-        f"Correct phishing reports: {DAILY_ACTIVITY['correct_reports']}\n"
-        f"Incorrect legitimate reports: {DAILY_ACTIVITY['incorrect_reports']}\n"
-        f"Legitimate emails opened: {DAILY_ACTIVITY['legitimate_emails_opened']}\n"
-        f"Phishing emails opened: {DAILY_ACTIVITY['phishing_emails_opened']}\n"
-        f"Emails ignored: {DAILY_ACTIVITY['emails_ignored']}\n"
+        f"Date: {snapshot['date']}\n"
+        f"Correct phishing reports: {snapshot['correct_reports']}\n"
+        f"Incorrect legitimate reports: {snapshot['incorrect_reports']}\n"
+        f"Legitimate emails opened: {snapshot['legitimate_emails_opened']}\n"
+        f"Phishing emails opened: {snapshot['phishing_emails_opened']}\n"
+        f"Emails ignored: {snapshot['emails_ignored']}\n"
     )
+    DAILY_SUMMARY_PENDING = True
 
     def deliver():
+        global email_auth_code, email_auth_url
+        global DAILY_SUMMARY_PENDING, DAILY_SUMMARY_RETRY_AT
+        global DAILY_SUMMARY_SENT_DATE
         try:
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as smtp:
-                smtp.ehlo()
-                smtp.starttls()
-                smtp.ehlo()
-                smtp.login(SMTP_SENDER, password)
-                smtp.send_message(message)
+            send_graph_message(
+                recipient,
+                "Cyber Defender daily email activity",
+                content
+            )
+            DAILY_SUMMARY_SENT_DATE = snapshot["date"]
+            if DAILY_ACTIVITY["date"] == snapshot["date"]:
+                for key in (
+                    "correct_reports",
+                    "incorrect_reports",
+                    "legitimate_emails_opened",
+                    "phishing_emails_opened",
+                    "emails_ignored"
+                ):
+                    DAILY_ACTIVITY[key] = max(
+                        0,
+                        DAILY_ACTIVITY[key] - snapshot[key]
+                    )
+                save_daily_activity()
+            DAILY_SUMMARY_RETRY_AT = 0
             show_notice(f"Daily email summary sent to {recipient}")
-        except (smtplib.SMTPException, OSError) as error:
-            show_notice(f"Daily email summary could not be sent: {error}")
+        except (RuntimeError, OSError, urllib.error.URLError) as error:
+            email_auth_code = ""
+            email_auth_url = ""
+            DAILY_SUMMARY_RETRY_AT = time.monotonic() + 300
+            show_notice(
+                f"Daily email summary could not be sent: {error}",
+                seconds=5
+            )
+        finally:
+            DAILY_SUMMARY_PENDING = False
 
     threading.Thread(target=deliver, daemon=True).start()
-    return True
 
 # Files and data used for scores and long-term upgrades.
 LEADERBOARD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leaderboard.json")
@@ -542,6 +440,7 @@ LEADERBOARD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lea
 game = None
 selected_device = "PC"
 game_over = False
+run_ended_early = False
 player_name = ""
 final_score = 0
 score_entry_message = ""
@@ -1185,11 +1084,63 @@ def show_notice(message, seconds=2.0):
     notice_timer = seconds
 
 
+def draw_email_auth_prompt():
+    """Keep the Microsoft device sign-in instructions visible while awaiting approval."""
+    if not email_auth_code:
+        return
+
+    panel_width = min(680, screen.get_width() - 32)
+    panel_height = 154
+    panel_x = (screen.get_width() - panel_width) // 2
+    panel_y = screen.get_height() - panel_height - 12
+    draw_panel(
+        (panel_x, panel_y, panel_width, panel_height),
+        CYAN,
+        (7, 13, 17),
+        2
+    )
+    center_x = screen.get_width() // 2
+    draw_text(
+        "MICROSOFT SIGN-IN REQUIRED",
+        SMALL,
+        PINK,
+        center_x,
+        panel_y + 17,
+        center=True
+    )
+    draw_text(
+        f"Open {email_auth_url} and enter this code:",
+        SMALL,
+        WHITE,
+        center_x,
+        panel_y + 48,
+        center=True
+    )
+    draw_text(
+        email_auth_code,
+        SUBTITLE,
+        CYAN,
+        center_x,
+        panel_y + 82,
+        center=True
+    )
+    draw_text(
+        "This panel closes when sign-in finishes.",
+        SMALL,
+        GREY,
+        center_x,
+        panel_y + 123,
+        center=True
+    )
+
+
 # Restore saved data before the menus are displayed.
 load_scores()
 load_progression()
 load_daily_activity()
 DAILY_SUMMARY_SENT_DATE = None
+DAILY_SUMMARY_PENDING = False
+DAILY_SUMMARY_RETRY_AT = 0
 
 # Host the local leaderboard so other players on the network can submit scores.
 LEADERBOARD_SERVER = None
@@ -1510,8 +1461,10 @@ def draw_score_entry():
     compact = screen.get_height() < 560
     wave_label = "WAVE" if final_score == 1 else "WAVES"
     draw_header(
-        "GAME OVER",
-        f"YOU SURVIVED {final_score} {wave_label}"
+        "RUN ENDED" if run_ended_early else "GAME OVER",
+        f"YOU COMPLETED {final_score} {wave_label}"
+        if run_ended_early
+        else f"YOU SURVIVED {final_score} {wave_label}"
     )
 
     panel_width = min(700, screen.get_width() - 40)
@@ -1591,10 +1544,31 @@ def draw_email():
     width = screen.get_width()
     height = screen.get_height()
     margin = max(24, min(70, width // 14))
-    card = pygame.Rect(margin, 135, width - margin * 2, height - 270)
+    button_count = 4
+    button_width = max(1, min(220, (width - 96) // button_count))
+    button_gap = 12
+    button_x = (
+        width - (button_width * button_count + button_gap * (button_count - 1))
+    ) // 2
+    button_height = 52 if compact else 58
+    button_y = height - button_height - 36
+    card_top = 118 if compact else 135
+    card_bottom = min(
+        height - 16,
+        button_y - (18 if compact else 42)
+    )
+    card = pygame.Rect(
+        margin,
+        card_top,
+        width - margin * 2,
+        max(1, card_bottom - card_top)
+    )
     draw_panel(card, CYAN, (10, 17, 21), 2)
 
-    toolbar = pygame.Rect(card.x + 2, card.y + 2, card.width - 4, 42)
+    toolbar_height = 34 if compact else 42
+    toolbar = pygame.Rect(
+        card.x + 2, card.y + 2, card.width - 4, toolbar_height
+    )
     pygame.draw.rect(screen, (20, 34, 40), toolbar, border_radius=7)
     inbox_label = "MAILBOX  /  INBOX"
     inbox_image = SMALL.render(inbox_label, True, CYAN)
@@ -1641,7 +1615,7 @@ def draw_email():
 
     content_x = card.x + 24
     content_right = card.right - 24
-    details_y = toolbar.bottom + 18
+    details_y = toolbar.bottom + (12 if compact else 18)
     detail_font = SMALL if compact else FONT
     draw_text("FROM", SMALL, GREY, content_x, details_y)
     draw_text(
@@ -1654,7 +1628,9 @@ def draw_email():
             sender_email, SMALL, GREY,
             content_x + 90, details_y + 22
         )
-    recipient_offset = 54 if sender_email else 34
+    recipient_offset = (42 if compact else 54) if sender_email else (
+        28 if compact else 34
+    )
     draw_text(
         "TO", SMALL, GREY,
         content_x, details_y + recipient_offset
@@ -1671,33 +1647,74 @@ def draw_email():
         (content_right - received_image.get_width(), details_y + recipient_offset + 4)
     )
 
-    subject_y = details_y + (98 if sender_email else 78 if compact else 86)
+    subject_y = details_y + (
+        (72 if compact else 98)
+        if sender_email
+        else (56 if compact else 86)
+    )
     pygame.draw.line(
         screen, (55, 80, 88),
         (content_x, subject_y - 12), (content_right, subject_y - 12), 1
     )
     draw_text("SUBJECT", SMALL, GREY, content_x, subject_y)
-    draw_text(
-        email["subject"], SUBTITLE if not compact else FONT, GREEN,
-        content_x, subject_y + 30
+    subject_font = SUBTITLE if not compact else FONT
+    subject_char_width = max(1, subject_font.size("M")[0])
+    subject_wrap_width = max(
+        1,
+        (content_right - content_x) // subject_char_width
     )
+    subject_lines = textwrap.wrap(
+        email["subject"],
+        width=subject_wrap_width
+    )
+    subject_line_height = subject_font.get_linesize() + 1
+    for index, line in enumerate(subject_lines):
+        draw_text(
+            line,
+            subject_font,
+            GREEN,
+            content_x,
+            subject_y + 30 + index * subject_line_height
+        )
 
-    body_y = subject_y + 84
+    body_y = (
+        subject_y + 26
+        + len(subject_lines) * subject_line_height
+        + 12
+    )
     body_panel = pygame.Rect(
         content_x - 8,
-        body_y - 10,
+        body_y - 8,
         content_right - content_x + 16,
-        max(60, card.bottom - body_y - 22)
+        max(36, card.bottom - body_y - 12)
     )
     draw_panel(body_panel, (45, 70, 78), (7, 13, 17), 1)
-    character_width = max(1, SMALL.size("M")[0])
-    wrap_width = max(20, (body_panel.width - 36) // character_width)
-    for index, line in enumerate(
-        textwrap.wrap(email["body"], width=wrap_width)
-    ):
+
+    body_font = SMALL
+    body_font_size = 19
+    body_line_height = body_font.get_linesize() + 2
+    body_lines = []
+    while True:
+        character_width = max(1, body_font.size("M")[0])
+        wrap_width = max(1, (body_panel.width - 36) // character_width)
+        body_lines = textwrap.wrap(email["body"], width=wrap_width)
+        body_line_height = body_font.get_linesize() + 2
+        text_height = (
+            max(0, len(body_lines) - 1) * body_line_height
+            + body_font.get_height()
+        )
+        if text_height <= body_panel.height - 22 or body_font_size <= 12:
+            break
+        body_font_size -= 1
+        body_font = pygame.font.SysFont("consolas", body_font_size)
+
+    for index, line in enumerate(body_lines):
         draw_text(
-            line, SMALL, WHITE,
-            body_panel.x + 18, body_panel.y + 16 + index * 26
+            line,
+            body_font,
+            WHITE,
+            body_panel.x + 18,
+            body_panel.y + 14 + index * body_line_height
         )
 
     scanner_label = (
@@ -1711,15 +1728,6 @@ def draw_email():
         or game["funding"] < EMAIL_SCANNER_COST
         else CYAN
     )
-    button_count = 4
-    button_width = min(220, (screen.get_width() - 96) // button_count)
-    button_gap = 12
-    button_x = (
-        screen.get_width()
-        - (button_width * button_count + button_gap * (button_count - 1))
-    ) // 2
-    button_height = 52 if compact else 58
-    button_y = screen.get_height() - button_height - 36
     draw_text(
         "Choose what to do with this message:",
         SMALL, GREY, screen.get_width() // 2, button_y - 22, center=True
@@ -1730,6 +1738,15 @@ def draw_email():
         ("IGNORE", "email_ignore", WHITE),
         ("REPORT EMAIL", "email_report", GREEN)
     ]
+    button_font = SMALL
+    button_font_size = 19
+    while (
+        max(button_font.size(label)[0] for label, _, _ in buttons)
+        > button_width - 12
+        and button_font_size > 12
+    ):
+        button_font_size -= 1
+        button_font = pygame.font.SysFont("consolas", button_font_size)
     for index, (label, action, accent) in enumerate(buttons):
         add_button(
             label,
@@ -1739,7 +1756,7 @@ def draw_email():
                 button_width,
                 button_height
             ),
-            action, accent, SMALL
+            action, accent, button_font
         )
     draw_sound_button()
 
@@ -2135,6 +2152,11 @@ def draw_game():
         "settings", CYAN, SMALL
     )
     add_button(
+        "END RUN",
+        (screen.get_width() // 2 - 75, menu_y, 150, menu_height),
+        "end_run", ORANGE, SMALL
+    )
+    add_button(
         "PAUSE [ESC/P]",
         (35, 18, 175, 42),
         "pause", CYAN, SMALL
@@ -2490,6 +2512,7 @@ def change_lb(direction):
 def handle_action(action):
     """Apply a button action by changing game data or switching screens."""
     global screen_name, difficulty, game, selected_device, game_over
+    global run_ended_early
     global DATABASE_STATIC_ENABLED, COLOUR_BLIND_ENABLED
     global leaderboard_difficulty, player_name, final_score
     global score_entry_message, notice_timer
@@ -2598,6 +2621,17 @@ def handle_action(action):
         screen_name = "game"
         play_sound("back")
 
+    elif action == "end_run":
+        if game and not game["game_over"]:
+            game["game_over"] = True
+            game_over = True
+            run_ended_early = True
+            final_score = max(0, game["wave"] - 1)
+            player_name = ""
+            score_entry_message = ""
+            screen_name = "score_entry"
+            play_sound("menu_select")
+
     elif action == "difficulty":
         screen_name = "difficulty"
         play_sound("new_game")
@@ -2615,6 +2649,7 @@ def handle_action(action):
         difficulty = action.split("_", 1)[1]
         game = create_game(difficulty)
         game_over = False
+        run_ended_early = False
         player_name = ""
         final_score = 0
         score_entry_message = ""
@@ -2815,6 +2850,7 @@ def handle_action(action):
                 else:
                     game["game_over"] = True
                     game_over = True
+                    run_ended_early = False
                     final_score = max(0, game["wave"] - 1)
                     player_name = ""
                     score_entry_message = ""
@@ -2883,10 +2919,10 @@ while running:
     if (
         now.hour >= 17
         and DAILY_SUMMARY_SENT_DATE != today
-        and send_daily_activity_summary()
+        and not DAILY_SUMMARY_PENDING
+        and time.monotonic() >= DAILY_SUMMARY_RETRY_AT
     ):
-        DAILY_SUMMARY_SENT_DATE = today
-        reset_daily_activity()
+        send_daily_activity_summary()
 
     database_infection = (
         game["database"]["infection"]
@@ -2970,6 +3006,8 @@ while running:
             screen.get_height() - 108,
             center=True
         )
+
+    draw_email_auth_prompt()
  
     # Play one hover sound when the pointer first enters a button.
     mouse_pos = window_to_canvas(pygame.mouse.get_pos())
