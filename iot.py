@@ -3083,6 +3083,10 @@ while running:
                     handle_action("pause")
                 elif screen_name == "pause":
                     handle_action("resume")
+
+            # Space is an alternative control for NEXT WAVE.
+            elif event.key == pygame.K_SPACE and screen_name == "game":
+                handle_action("attack")
  
             elif event.key == pygame.K_F11:
                 handle_action("fullscreen")
