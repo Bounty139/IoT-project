@@ -2906,12 +2906,39 @@ def handle_name_input(event):
         score_entry_message = ""
 
 
-# Start the music, then redraw the current screen and handle input each frame.
+# Select background music based on the screen currently being shown.
+MUSIC_TRACKS = {
+    "menu": "menu_music.wav",
+    "difficulty": "menu_music.wav",
+    "leaderboard": "menu_music.wav",
+    "how": "menu_music.wav",
+    "tutorial": "tutorial_music.wav",
+    "game": "gameplay_music.wav",
+    "upgrades": "gameplay_music.wav",
+    "network_upgrades": "gameplay_music.wav",
+    "device_upgrades": "gameplay_music.wav",
+    "recovery": "gameplay_music.wav",
+    "threats": "gameplay_music.wav",
+    "email": "email_music.wav",
+    "pause": "pause_music.wav",
+    "score_entry": "game_over_music.wav"
+}
+
+# Start the game loop. Music changes only when the required track changes.
 running = True
-arcade_audio.start_music()
+current_music_track = None
 play_sound("boot")
  
 while running:
+    music_screen = screen_name
+    if screen_name == "settings":
+        music_screen = settings_return_screen
+
+    desired_track = MUSIC_TRACKS.get(music_screen, "menu_music.wav")
+    if desired_track != current_music_track:
+        arcade_audio.play_music(desired_track, loops=-1)
+        current_music_track = desired_track
+
     now = datetime.now()
     today = now.strftime("%Y-%m-%d")
     if DAILY_ACTIVITY["date"] != today:
